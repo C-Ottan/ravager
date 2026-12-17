@@ -437,6 +437,11 @@ else
   if [ -f "$CERT" ] && [ -f "$KEY" ] && [ "$FORCE" -eq 0 ]; then
     ok "reusing $CERT"
     TLS_OK=1
+    install -d -o "$SERVICE" -g "$SERVICE" -m 0755 "$PREFIX/certs"
+    install -o "$SERVICE" -g "$SERVICE" -m 0644 "$CERT" "$PREFIX/certs/fullchain.pem"
+    install -o "$SERVICE" -g "$SERVICE" -m 0600 "$KEY"  "$PREFIX/certs/privkey.pem"
+    CERT="$PREFIX/certs/fullchain.pem"
+    KEY="$PREFIX/certs/privkey.pem"
   else
   EMAIL=${RAVAGER_EMAIL:-}
   if [ -z "$EMAIL" ]; then
@@ -449,6 +454,13 @@ else
         -m "$EMAIL" --non-interactive $HOSTS -q; then
       TLS_OK=1
       ok "issued $CERT"
+      # /etc/letsencrypt/live is root-only (0700), so the service user cannot
+      # read the key. Copy the pair into the service's own tree.
+      install -d -o "$SERVICE" -g "$SERVICE" -m 0755 "$PREFIX/certs"
+      install -o "$SERVICE" -g "$SERVICE" -m 0644 "$CERT" "$PREFIX/certs/fullchain.pem"
+      install -o "$SERVICE" -g "$SERVICE" -m 0600 "$KEY"  "$PREFIX/certs/privkey.pem"
+      CERT="$PREFIX/certs/fullchain.pem"
+      KEY="$PREFIX/certs/privkey.pem"
     else
       warn "certificate issuance failed"
       warn "fix DNS for the names above, then run:"
@@ -558,6 +570,9 @@ fi
 
 # Tell the operator on Telegram that the box is live, with the panel address
 # and whether TLS and the service actually came up.
+IP=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+[ -n "$IP" ] || IP="$(curl -fsS -m 5 https://api.ipify.org 2>/dev/null || true)"
+[ -n "$IP" ] || IP="server-ip"
 TG_TOKEN=$(sed -n 's/.*"telegram_token": *"\([^"]*\)".*/\1/p' "$PREFIX/settings.json" 2>/dev/null | head -1 || true)
 TG_CHAT=$(sed -n 's/.*"telegram_chat": *"\([^"]*\)".*/\1/p' "$PREFIX/settings.json" 2>/dev/null | head -1 || true)
 if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ] && have curl; then
@@ -583,7 +598,6 @@ if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ] && have curl; then
 fi
 
 # ── 11. summary ─────────────────────────────────────────────
-IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 if [ "$TTY" -eq 1 ]; then
   printf '\n%s╔══════════════════════════════════════════════════════════╗%s\n' "$C_GREEN$C_BOLD" "$C_RESET"
   printf '%s║  RAVAGER IS UP                                           ║%s\n' "$C_GREEN$C_BOLD" "$C_RESET"
