@@ -269,6 +269,7 @@
               <path d="M9 12l2 2 4-4"/>
             </svg>
             <span>Botguard</span>
+            <span id="bgNavBadge" class="hidden ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-[#f59e0b] text-black text-[10px] font-bold items-center justify-center">0</span>
           </button>
         </nav>
       </div>
@@ -2219,6 +2220,13 @@ function paintChrome() {
     dot.className = "w-2.5 h-2.5 rounded-full pulse-live " + (online ? "bg-[#10b981] shadow-[0_0_8px_#10b981]" : "bg-[#f59e0b] shadow-[0_0_8px_#f59e0b]");
   }
   if (txt) txt.textContent = online ? "Online" : "Idle";
+  const bgBadge = $("bgNavBadge");
+  if (bgBadge) {
+    const n = Number((o.stats && o.stats.auto_blocked) || 0);
+    bgBadge.textContent = n > 99 ? "99+" : String(n);
+    bgBadge.classList.toggle("hidden", n === 0);
+    bgBadge.classList.toggle("flex", n > 0);
+  }
   document.querySelectorAll('[data-version]').forEach((n) => (n.textContent = (o.version + " " + (o.edition || "")).trim()));
 }
 
@@ -4144,15 +4152,9 @@ RENDERERS.settings = async () => {
         "</div>" +
       "</div>" +
       '<div class="eg-panel p-5">' +
-        eyebrow("Username", "Change your login name") +
-        '<div class="space-y-3">' +
-          field("setUser", "Username", s.admin_user || "admin", "text", "admin") +
-        "</div>" +
-        '<div class="pt-4"><button type="button" id="saveUser" class="h-[38px] px-5 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-bold uppercase tracking-[0.08em] shadow-[0_0_18px_rgba(239,35,60,0.3)]">Save username</button></div>' +
-      "</div>" +
-      '<div class="eg-panel p-5 lg:col-span-2">' +
         eyebrow("Password change", "Change your password") +
         '<div class="space-y-3">' +
+          field("setUser", "Username", s.admin_user || "admin", "text", "admin") +
           field("setPass", "New password", "", "password", "Enter your new password") +
           field("setPass2", "Confirm password", "", "password", "Repeat it") +
         "</div>" +
@@ -4207,10 +4209,7 @@ RENDERERS.after.settings = () => {
   const saveAll = async (extra) => {
     const body = Object.assign({}, extra);
     const u = $("setUser"), p = $("setPass"), p2 = $("setPass2"), t = $("setToken"), c = $("setChat");
-    // Only send the user name when the caller asked to change it, so saving
-    // the Telegram tab cannot accidentally rewrite the login name.
-    if (u && extra && extra.__user) body.admin_user = u.value.trim();
-    if (extra) delete extra.__user;
+    if (u) body.admin_user = u.value.trim();
     if (t) body.telegram_token = t.value.trim();
     if (c) body.telegram_chat = c.value.trim();
     if (p && p.value) {
@@ -4226,11 +4225,6 @@ RENDERERS.after.settings = () => {
     await renderCurrentView();
   };
 
-  $("saveUser") && $("saveUser").addEventListener("click", () => {
-    const u = $("setUser");
-    if (!u || !u.value.trim()) return toast("Enter a username", "err");
-    saveAll({ __user: true }).catch((err) => toast(err.message, "err"));
-  });
   $("saveProfile") && $("saveProfile").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("saveAlerts") && $("saveAlerts").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("testAlert") && $("testAlert").addEventListener("click", async () => {
@@ -4661,6 +4655,7 @@ function notifUnread() { return notifVisible().filter((n) => !notifIsRead(n)); }
 const NOTIF_ICON = {
   capture: '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 4 5.5v6.2c0 5.2 3.4 10 8 11.3 4.6-1.3 8-6.1 8-11.3V5.5L12 2Z"/></svg>',
   lure: '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+  botguard: '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5.5v6.2c0 5.2 3.4 10 8 11.3 4.6-1.3 8-6.1 8-11.3V5.5L12 2Z"/><path d="M9 12l2 2 4-4"/></svg>',
 };
 
 async function loadNotifications() {
@@ -4734,7 +4729,7 @@ function paintNotifs() {
 
   list.innerHTML = live.map((n) => {
     const unreadOne = !notifIsRead(n);
-    const tone = n.kind === "lure" ? "bg-[#101828] border-[#1e3356] text-[#60a5fa]" : "bg-[#241016] border-[#471824] text-[#ef233c]";
+    const tone = n.kind === "lure" ? "bg-[#101828] border-[#1e3356] text-[#60a5fa]" : n.kind === "botguard" ? "bg-[#2a1f08] border-[#5c4413] text-[#f59e0b]" : "bg-[#241016] border-[#471824] text-[#ef233c]";
     return '<div class="flex items-start gap-2.5 px-3 py-2.5 hover:bg-white/[0.03] ' + (unreadOne ? "bg-[#171720]/70" : "") + '">' +
       '<span class="mt-0.5 w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ' + tone + '">' + (NOTIF_ICON[n.kind] || NOTIF_ICON.capture) + "</span>" +
       '<button type="button" data-open="' + esc(n.id) + '" class="flex-1 min-w-0 text-left">' +
@@ -4761,6 +4756,8 @@ function paintNotifs() {
     if (n.kind === "capture") {
       navigateTo("sessions");
       setTimeout(() => inspectVictim(n.ref), 80);
+    } else if (n.kind === "botguard") {
+      navigateTo("botguard");
     } else {
       navigateTo("lures");
     }

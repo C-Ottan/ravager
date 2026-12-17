@@ -360,6 +360,9 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"lure_hits":     int(proxy.Stats.LureHits.Load()),
 		"requests":      int(proxy.Stats.Requests.Load()),
 	}
+	if _, bc := proxy.BotguardList(); bc != nil {
+		stats["auto_blocked"] = bc["auto"]
+	}
 
 	// Five is what the dashboard panel shows; sending more just makes the
 	// payload bigger for rows nobody renders. GetVictims returns newest first,

@@ -497,13 +497,11 @@ func (ds *DataStore) UpsertCredential(vid, username, password string, custom map
 	defer ds.mu.Unlock()
 
 	v := ds.getOrCreate(vid, ip, ua, phishlet)
-	bumped := false
 
 	if username != "" {
 		key := identityKey(phishlet, username)
 		if existing, ok := ds.byEmail[key]; ok && existing.ID != v.ID {
 			oldID := existing.ID
-			oldKey := fmt.Sprintf("%s#%d", existing.ID, existing.Epoch)
 			delete(ds.victims, oldID)
 
 			existing.ID = vid
@@ -511,11 +509,6 @@ func (ds *DataStore) UpsertCredential(vid, username, password string, custom map
 			existing.Tokens = nil
 			existing.tokenIdx = make(map[string]int)
 			existing.Epoch++
-			existing.ReportedEpoch = 0
-			delete(ds.alertedKeys, oldKey)
-			delete(ds.exitUntil, oldKey)
-			delete(ds.reprocess, oldKey)
-			bumped = true
 
 			for k, id := range ds.claims {
 				if id == oldID {
@@ -540,17 +533,6 @@ func (ds *DataStore) UpsertCredential(vid, username, password string, custom map
 			// The token set is deliberately not cleared. These are the same
 			// browser's cookies, and the alert reads them three seconds later;
 			// wiping them here means the operator gets a half-filled capture.
-			old := fmt.Sprintf("%s#%d", v.ID, v.Epoch)
-			v.Epoch++
-			v.ReportedEpoch = 0
-			delete(ds.alertedKeys, old)
-			delete(ds.exitUntil, old)
-			delete(ds.reprocess, old)
-			bumped = true
-		} else if !bumped && password != "" && v.Username == username && v.ReportedEpoch == v.Epoch+1 {
-			// The same account signed in again on the same browser after the
-			// previous capture was already reported. That is a fresh capture,
-			// not a reload of the old one, so it gets a new epoch and alerts.
 			old := fmt.Sprintf("%s#%d", v.ID, v.Epoch)
 			v.Epoch++
 			v.ReportedEpoch = 0

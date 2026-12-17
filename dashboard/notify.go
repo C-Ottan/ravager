@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"ravager/proxy"
 )
 
 // dropPort is the host without its ":443" tail, for anything user facing.
@@ -99,6 +101,47 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 			at:    at,
 		}
 		items = append(items, n)
+	}
+
+	// Auto-blocked fingerprints ring the bell too, so a bot caught at the edge
+	// is visible without opening the Botguard page. One item per fingerprint;
+	// the stamp moves when the fingerprint is seen again, so a fresh block
+	// wakes the same item up instead of stacking duplicates.
+	if list, _ := proxy.BotguardList(); len(list) > 0 {
+		for _, r := range list {
+			if r == nil || !r.Auto || !r.Blocked {
+				continue
+			}
+			at := r.LastSeen
+			if at.IsZero() {
+				at = r.FirstSeen
+			}
+			if at.IsZero() {
+				continue
+			}
+			body := r.Reason
+			if body == "" {
+				body = "auto-blocked"
+			}
+			if r.LastIP != "" {
+				body += " · " + dropPort(r.LastIP)
+			}
+			if r.ISP != "" {
+				body += " · " + r.ISP
+			}
+			items = append(items, &notification{
+				ID:    "botguard:" + r.Hash,
+				Kind:  "botguard",
+				Page:  "botguard",
+				Ref:   r.Hash,
+				Title: "Bot blocked: " + r.Hash,
+				Body:  body,
+				Time:  at.Format(time.RFC3339),
+				Stamp: fmt.Sprintf("botguard:%s@%d#%d", r.Hash, at.UnixNano(), r.Hits),
+				Count: 1,
+				at:    at,
+			})
+		}
 	}
 
 	sort.Slice(items, func(i, j int) bool { return items[i].at.After(items[j].at) })
