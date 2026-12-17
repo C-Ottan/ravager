@@ -117,6 +117,10 @@ func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStor
 	s.mux.HandleFunc("GET /api/settings", s.handleSettingsGet)
 	s.mux.HandleFunc("POST /api/settings", s.handleSettingsPost)
 	s.mux.HandleFunc("POST /api/telegram/test", s.handleTelegramTest)
+	s.mux.HandleFunc("GET /api/botguard", s.handleBotguardList)
+	s.mux.HandleFunc("POST /api/botguard/block", s.handleBotguardBlock)
+	s.mux.HandleFunc("POST /api/botguard/clear", s.handleBotguardClearAuto)
+	s.mux.HandleFunc("GET /api/storage", s.handleStorage)
 
 	// ── login gate ──
 	s.mux.HandleFunc("GET "+loginPath, s.handleLoginPage)

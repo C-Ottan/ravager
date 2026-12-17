@@ -72,6 +72,7 @@ func main() {
 	// All-time visit and click totals live on disk, so a restart does not
 	// reset the campaign's reach to zero.
 	proxy.Stats.Open("data")
+	proxy.BotguardOpen("data")
 	campaigns := proxy.NewCampaignStore(filepath.Join("data", "campaigns.json"))
 	mgr := proxy.NewManager(store, lures, campaigns)
 

@@ -147,6 +147,9 @@ func (r *Reloader) match(name string) *entry {
 // GetCertificate is the tls.Config hook.
 func (r *Reloader) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	r.reloadIfChanged()
+	if hello != nil && hello.Conn != nil {
+		recordFingerprint(hello.Conn.RemoteAddr().String(), hello)
+	}
 
 	r.mu.RLock()
 	defer r.mu.RUnlock()

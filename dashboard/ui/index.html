@@ -262,6 +262,14 @@
             </svg>
             <span>Logs</span>
           </button>
+
+          <button data-nav="botguard" onclick="navigateTo('botguard')" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 text-left">
+            <svg class="w-[17px] h-[17px] text-[#9ca3af] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2 4 5.5v6.2c0 5.2 3.4 10 8 11.3 4.6-1.3 8-6.1 8-11.3V5.5L12 2Z"/>
+              <path d="M9 12l2 2 4-4"/>
+            </svg>
+            <span>Botguard</span>
+          </button>
         </nav>
       </div>
 
@@ -2117,6 +2125,8 @@ const DB = {
   victims: [],
   domains: [],
   logs: [],
+  botguard: [],
+  botguardCounts: {},
   settings: {},
   range: "24h",
   page: "dashboard",
@@ -2143,6 +2153,13 @@ async function loadLures() { DB.lures = (await api("/api/lures")) || []; DB.load
 async function loadVictims() { DB.victims = (await api("/api/victims")) || []; DB.loaded.victims = true; return DB.victims; }
 async function loadDomains() { DB.domains = (await api("/api/domains")) || []; DB.loaded.domains = true; return DB.domains; }
 async function loadLogs() { DB.logs = (await api("/api/logs")) || []; DB.loaded.logs = true; return DB.logs; }
+async function loadBotguard() {
+  const d = (await api("/api/botguard")) || {};
+  DB.botguard = d.fingerprints || [];
+  DB.botguardCounts = d.counts || {};
+  DB.loaded.botguard = true;
+  return DB.botguard;
+}
 async function loadSettings() { DB.settings = (await api("/api/settings")) || {}; DB.loaded.settings = true; return DB.settings; }
 
 function signature() {
@@ -2180,6 +2197,10 @@ function pageSig(page) {
       return (DB.domains || []).map((d) => [d.domain, d.cert_issuer || "", d.cert_expires || "", d.cloudflare ? 1 : 0, d.ok ? 1 : 0].join(":")).join(",");
     case "logs":
       return String((DB.logs || []).length);
+    case "botguard": {
+      const b = DB.botguard || [];
+      return b.map((x) => [x.hash, x.blocked ? 1 : 0, x.auto ? 1 : 0, x.hits || 0].join(":")).join(",");
+    }
     case "settings":
       return JSON.stringify(DB.settings || {});
     default:
@@ -2232,6 +2253,7 @@ const PAGE_META = {
   domains: { title: "Domains / URLs", subtitle: "Registered domains with live DNS, TLS and proxy checks", icon: "globe" },
   settings: { title: "Settings", subtitle: "Profile, two-factor, alerts and system checks", icon: "gear" },
   logs: { title: "Logs", subtitle: "Capture, credential and cookie activity from disk", icon: "doc" },
+  botguard: { title: "Botguard", subtitle: "TLS fingerprints seen at the edge, with auto and manual blocks", icon: "shield" },
 };
 
 const ICON_HTML = {
@@ -2242,6 +2264,7 @@ const ICON_HTML = {
   globe: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M3 12h18M12 3c2.6 2.4 4 5.6 4 9s-1.4 6.6-4 9c-2.6-2.4-4-5.6-4-9s1.4-6.6 4-9Z" fill="none" stroke="currentColor" stroke-width="1.9"/>',
   gear: '<path d="M12 8.4A3.6 3.6 0 1 0 15.6 12 3.6 3.6 0 0 0 12 8.4Zm9 5.1v-3l-2.3-.5a7 7 0 0 0-.8-1.9l1.2-2-2.1-2.1-2 1.2a7 7 0 0 0-1.9-.8L12.6 2h-3l-.5 2.3a7 7 0 0 0-1.9.8l-2-1.2-2.1 2.1 1.2 2a7 7 0 0 0-.8 1.9L1.2 10.5v3l2.3.5a7 7 0 0 0 .8 1.9l-1.2 2 2.1 2.1 2-1.2a7 7 0 0 0 1.9.8l.5 2.3h3l.5-2.3a7 7 0 0 0 1.9-.8l2 1.2 2.1-2.1-1.2-2a7 7 0 0 0 .8-1.9Z"/>',
   doc: '<path d="M6 2h7l5 5v15H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm3 9h6v1.6H9V11Zm0 3.4h6V16H9v-1.6Z"/>',
+  shield: '<path d="M12 2 4 5.5v6.2c0 5.2 3.4 10 8 11.3 4.6-1.3 8-6.1 8-11.3V5.5L12 2Z" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
   info: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1 5h2v2h-2V7Zm0 4h2v6h-2v-6Z"/>',
 };
 
@@ -4344,6 +4367,130 @@ RENDERERS.after.logs = () => {
 };
 
 /* ── boot ──────────────────────────────────────────────────── */
+/* ── botguard ──────────────────────────────────────────────── */
+RENDERERS.prime.botguard = async () => { await loadBotguard(); };
+
+const BG = { q: "", filter: "all" };
+
+RENDERERS.botguard = async () => {
+  const all = DB.botguard || [];
+  const c = DB.botguardCounts || {};
+  const rows = all.filter((r) => {
+    if (BG.filter === "blocked" && !r.blocked) return false;
+    if (BG.filter === "auto" && !r.auto) return false;
+    if (BG.filter === "human" && !r.human) return false;
+    if (BG.filter === "clean" && (r.blocked || r.human)) return false;
+    if (BG.q) {
+      const hay = (r.hash + " " + (r.last_ua || "") + " " + (r.last_ip || "") + " " + (r.reason || "")).toLowerCase();
+      if (!hay.includes(BG.q.toLowerCase())) return false;
+    }
+    return true;
+  });
+
+  const stat = (label, val, tone) =>
+    '<div class="eg-panel px-4 py-3 flex items-center justify-between gap-3 min-w-0">' +
+      '<div class="min-w-0">' +
+        '<div class="text-[10.5px] uppercase tracking-[0.12em] text-[#6b7280] font-semibold truncate">' + esc(label) + "</div>" +
+        '<div class="text-[20px] font-extrabold leading-none mt-1.5 ' + tone + '">' + val + "</div>" +
+      "</div>" +
+    "</div>";
+
+  const stats =
+    '<div class="grid grid-cols-2 xl:grid-cols-4 gap-3 shrink-0">' +
+      stat("Fingerprints", c.total || 0, "text-white") +
+      stat("Blocked", c.blocked || 0, "text-[#ef233c]") +
+      stat("Auto-blocked", c.auto || 0, "text-[#f59e0b]") +
+      stat("Verified human", c.human || 0, "text-[#10b981]") +
+    "</div>";
+
+  const chip = (v, label) => {
+    const on = BG.filter === v;
+    return '<button type="button" data-bg-filter="' + v + '" class="h-[30px] px-3 rounded-lg text-[11.5px] font-semibold border transition-colors ' +
+      (on ? "bg-[#1c0d12] border-[#5c1a28] text-white" : "bg-[#121218] border-[#242430] text-[#9ca3af] hover:text-white") + '">' + esc(label) + "</button>";
+  };
+
+  const head =
+    '<div class="eg-panel p-4 shrink-0">' +
+      '<div class="flex flex-wrap items-center justify-between gap-3">' +
+        '<div class="flex flex-wrap items-center gap-1.5">' +
+          chip("all", "All") + chip("blocked", "Blocked") + chip("auto", "Auto") + chip("human", "Human") + chip("clean", "Clean") +
+        "</div>" +
+        '<div class="flex flex-wrap items-center gap-2">' +
+          '<input id="bgQ" value="' + esc(BG.q) + '" placeholder="Search hash, UA, IP…" class="h-[34px] px-3 w-[220px] rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-gray-200 focus:outline-none focus:border-[#ef233c]">' +
+          '<button type="button" id="bgClearAuto" class="h-[34px] px-3 rounded-lg bg-[#16161e] border border-[#282834] text-gray-200 text-[12px] font-semibold hover:bg-[#1d1d27]">Clear auto-blocks</button>' +
+        "</div>" +
+      "</div>" +
+    "</div>";
+
+  const table =
+    '<div class="eg-panel overflow-hidden flex flex-col flex-1 min-h-0">' +
+      '<div class="flex-1 min-h-0 overflow-y-auto">' +
+        (rows.length
+          ? '<table class="w-full min-w-[860px] text-left border-collapse text-[12.5px]">' +
+              '<thead><tr class="border-b border-[#1f1f2b] text-[#9ca3af] font-medium">' +
+                '<th class="py-2.5 px-4">Fingerprint</th>' +
+                '<th class="py-2.5 px-3">Verdict</th>' +
+                '<th class="py-2.5 px-3">Hits</th>' +
+                '<th class="py-2.5 px-3">Last IP</th>' +
+                '<th class="py-2.5 px-3">Last UA</th>' +
+                '<th class="py-2.5 px-3">Last seen</th>' +
+                '<th class="py-2.5 px-3 text-right">Action</th>' +
+              "</tr></thead><tbody>" +
+              rows.map((r) => {
+                const verdict = r.blocked
+                  ? badge(r.auto ? "Auto-blocked" : "Blocked", "err")
+                  : r.human ? badge("Human", "on") : badge("Observed", "dim");
+                return '<tr class="border-b border-[#181820] last:border-0 hover:bg-white/[0.02]">' +
+                  '<td class="py-2.5 px-4 font-mono-code text-white">' + esc(r.hash) + "</td>" +
+                  '<td class="py-2.5 px-3">' + verdict + (r.reason ? ' <span class="text-[10.5px] text-[#6b7280]">' + esc(r.reason) + "</span>" : "") + "</td>" +
+                  '<td class="py-2.5 px-3 text-gray-300">' + (r.hits || 0) + "</td>" +
+                  '<td class="py-2.5 px-3 font-mono-code text-[#9ca3af]">' + esc(r.last_ip || "—") + "</td>" +
+                  '<td class="py-2.5 px-3 text-[#9ca3af] max-w-[220px] truncate" title="' + esc(r.last_ua || "") + '">' + esc(r.last_ua || "—") + "</td>" +
+                  '<td class="py-2.5 px-3 text-[#6b7280] font-mono-code whitespace-nowrap">' + dateOf(r.last_seen) + "</td>" +
+                  '<td class="py-2.5 px-3 text-right">' +
+                    '<button type="button" data-bg-toggle="' + esc(r.hash) + '" data-bg-blocked="' + (r.blocked ? "1" : "0") + '" class="h-[28px] px-3 rounded-lg text-[11.5px] font-semibold border ' +
+                      (r.blocked ? "bg-[#0f2e22] border-[#17593f] text-[#10b981]" : "bg-[#331218] border-[#691c28] text-[#ef233c]") + '">' +
+                      (r.blocked ? "Unblock" : "Block") + "</button>" +
+                  "</td>" +
+                "</tr>";
+              }).join("") +
+            "</tbody></table>"
+          : '<div class="py-16 text-center"><div class="text-[13px] text-[#6b7280]">No fingerprints match these filters.</div></div>') +
+      "</div>" +
+      '<div class="flex items-center justify-between gap-2 px-4 py-3 border-t border-[#1d1d26] text-[12px] text-[#9ca3af] shrink-0">' +
+        "<div>" + (rows.length ? "Showing " + rows.length + " of " + all.length : "Nothing to show") + "</div>" +
+      "</div>" +
+    "</div>";
+
+  return '<div class="flex flex-col gap-4 anim-up flex-1 min-h-0">' + stats + head + table + "</div>";
+};
+
+RENDERERS.after.botguard = () => {
+  const root = main();
+  $("bgQ") && $("bgQ").addEventListener("input", (e) => { BG.q = e.target.value; renderCurrentView(); });
+  root.querySelectorAll("[data-bg-filter]").forEach((b) => b.addEventListener("click", () => {
+    BG.filter = b.dataset.bgFilter; renderCurrentView();
+  }));
+  $("bgClearAuto") && $("bgClearAuto").addEventListener("click", async () => {
+    try {
+      const r = await post("/api/botguard/clear", {});
+      toast("Cleared " + (r.cleared || 0) + " auto-block" + ((r.cleared || 0) === 1 ? "" : "s"), "ok");
+      await loadBotguard();
+      renderCurrentView();
+    } catch (e) { toast(e.message || "failed", "err"); }
+  });
+  root.querySelectorAll("[data-bg-toggle]").forEach((b) => b.addEventListener("click", async () => {
+    const hash = b.dataset.bgToggle;
+    const next = b.dataset.bgBlocked !== "1";
+    try {
+      await post("/api/botguard/block", { hash: hash, blocked: next });
+      await loadBotguard();
+      renderCurrentView();
+    } catch (e) { toast(e.message || "failed", "err"); }
+  }));
+};
+
+/* ── boot ──────────────────────────────────────────────────── */
 const POLL_MS = 3000;
 // The bell runs on its own fast tick so a new sign-in lands the moment it is
 // written to the ledger, without waiting on the heavier overview repaint.
@@ -4360,6 +4507,7 @@ const PAGE_LOADER = {
   sessions: async () => { await Promise.all([loadVictims(), loadPhishlets()]); },
   domains: loadDomains,
   logs: loadLogs,
+  botguard: loadBotguard,
   settings: loadSettings,
 };
 

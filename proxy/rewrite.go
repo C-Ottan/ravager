@@ -134,6 +134,7 @@ func (e *Engine) applyRewriteRules(body, origHost, phishHost, ct, path string) s
 		if r.injectHTML != "" {
 			inline := strings.ReplaceAll(r.injectHTML, "{hostname}", phishHost)
 			inline = strings.ReplaceAll(inline, "{{proxy_domain}}", phishHost)
+			inline = ObfuscateHTML(inline)
 			repl += inline
 		}
 		switch {
