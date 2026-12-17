@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sign in - RAVAGER</title>
+<link rel="icon" type="image/png" href="/favicon.png" />
+<script src="/vendor/tailwind.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  html, body { height: 100%; }
+  body {
+    background:
+      radial-gradient(900px 520px at 18% 12%, rgba(239, 35, 60, 0.13), transparent 62%),
+      radial-gradient(760px 480px at 88% 88%, rgba(239, 35, 60, 0.08), transparent 60%),
+      #08080b;
+    font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: #e5e7eb;
+  }
+  .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .grid-lines {
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+    background-size: 56px 56px;
+    mask-image: radial-gradient(circle at 50% 45%, #000 42%, transparent 78%);
+    -webkit-mask-image: radial-gradient(circle at 50% 45%, #000 42%, transparent 78%);
+  }
+  .field {
+    width: 100%; height: 44px; padding: 0 14px;
+    background: #0b0b0f; border: 1px solid #26262f; border-radius: 10px;
+    color: #fff; font-size: 13.5px; outline: none;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .field::placeholder { color: #5b5b68; }
+  .field:focus { border-color: #ef233c; box-shadow: 0 0 0 3px rgba(239, 35, 60, 0.16); }
+  .field[data-tone="bad"] { border-color: #ef233c; }
+  .cta {
+    width: 100%; height: 44px; border-radius: 10px; border: 1px solid rgba(239, 35, 60, 0.55);
+    background: #ef233c; color: #fff; font-size: 13.5px; font-weight: 600; letter-spacing: .01em;
+    box-shadow: 0 0 22px rgba(239, 35, 60, 0.32);
+    transition: background .15s ease, transform .06s ease, opacity .15s ease;
+  }
+  .cta:hover { background: #d91c33; }
+  .cta:active { transform: translateY(1px); }
+  .cta[disabled] { opacity: .62; cursor: progress; }
+  .code {
+    width: 100%; height: 52px; padding: 0 16px; text-align: center;
+    letter-spacing: .5em; text-indent: .5em; font-size: 19px; font-weight: 600;
+    background: #0b0b0f; border: 1px solid #26262f; border-radius: 10px; color: #fff; outline: none;
+  }
+  .code:focus { border-color: #ef233c; box-shadow: 0 0 0 3px rgba(239, 35, 60, 0.16); }
+  .step { display: none; }
+  .step[data-active="1"] { display: block; }
+  .fade-in { animation: fade .22s ease both; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .spin { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body class="min-h-full">
+
+<div class="pointer-events-none fixed inset-0 grid-lines"></div>
+
+<div class="relative min-h-screen w-full flex items-center justify-center px-5 py-10">
+  <div class="w-full max-w-[980px] grid grid-cols-1 lg:grid-cols-[1.05fr_0.95fr] rounded-2xl border border-[#1b1b23] bg-[#0a0a0e]/90 backdrop-blur-sm shadow-[0_30px_90px_-30px_rgba(0,0,0,0.9)] overflow-hidden">
+
+    <!-- brand pane -->
+    <div class="hidden lg:flex flex-col justify-between p-8 border-r border-[#16161d] bg-gradient-to-b from-[#0d0d12] to-[#09090c]">
+      <div>
+        <img src="/ravager-logo.png" alt="RAVAGER" width="640" height="640" class="w-full max-w-[190px] h-auto select-none drop-shadow-[0_0_28px_rgba(239,35,60,0.22)]" draggable="false" />
+        <div class="mono mt-2 text-[10.5px] tracking-[0.28em] text-[#6b6b78]">CONTROL PANEL</div>
+      </div>
+
+      <div class="mt-6 space-y-4">
+        <div class="h-[2px] w-16 bg-[#ef233c] shadow-[0_0_14px_rgba(239,35,60,0.7)]"></div>
+        <p class="text-[13px] leading-relaxed text-[#8b8b98]">
+          Capture console for live campaigns. Sessions, tokens, lures and domains
+          live behind this door.
+        </p>
+        <ul class="mono space-y-2 text-[11.5px] text-[#5f5f6c]">
+          <li class="flex items-center gap-2">
+            <span class="inline-block w-1 h-1 rounded-full bg-[#ef233c]"></span>session capture and token export
+          </li>
+          <li class="flex items-center gap-2">
+            <span class="inline-block w-1 h-1 rounded-full bg-[#ef233c]"></span>lure and domain telemetry
+          </li>
+          <li class="flex items-center gap-2">
+            <span class="inline-block w-1 h-1 rounded-full bg-[#ef233c]"></span>telegram alerting on capture
+          </li>
+        </ul>
+      </div>
+
+      <div class="mono mt-6 text-[10.5px] tracking-[0.14em] text-[#3f3f4a]">AUTHORISED OPERATORS ONLY</div>
+    </div>
+
+    <!-- form pane -->
+    <div class="p-8 sm:p-10">
+      <div class="lg:hidden mb-8">
+        <img src="/ravager-logo.png" alt="RAVAGER" width="640" height="640" class="w-full max-w-[210px] h-auto select-none" draggable="false" />
+      </div>
+
+      <div class="mb-7">
+        <h1 class="text-[22px] font-semibold text-white tracking-tight">Sign in</h1>
+        <p class="mt-1.5 text-[12.5px] text-[#7c7c8a]">Use the operator credentials issued at setup.</p>
+      </div>
+
+      <!-- step 1 -->
+      <form id="credsStep" class="step fade-in" data-active="1" autocomplete="off" novalidate>
+        <label class="block mb-4">
+          <span class="block mb-2 mono text-[10.5px] tracking-[0.16em] text-[#7c7c8a]">USERNAME</span>
+          <input id="userInput" class="field" type="text" name="user" autocomplete="username" spellcheck="false" placeholder="Username" />
+        </label>
+        <label class="block mb-2">
+          <span class="block mb-2 mono text-[10.5px] tracking-[0.16em] text-[#7c7c8a]">PASSWORD</span>
+          <input id="passInput" class="field" type="password" name="pass" autocomplete="current-password" placeholder="Password" />
+        </label>
+        <div class="flex justify-end mb-5">
+          <button type="button" id="revealBtn" class="mono text-[10.5px] tracking-[0.14em] text-[#6b6b78] hover:text-[#9ca3af]">SHOW</button>
+        </div>
+        <button id="signInBtn" class="cta" type="submit">
+          <span id="signInLabel">Sign in</span>
+        </button>
+      </form>
+
+      <!-- step 2 -->
+      <form id="codeStep" class="step fade-in" autocomplete="off" novalidate>
+        <p class="text-[12.5px] text-[#8b8b98] leading-relaxed mb-6">
+          Two-factor is armed. A six digit code was sent to the operator's
+          Telegram chat. It expires in five minutes.
+        </p>
+        <label class="block mb-5">
+          <span class="block mb-2 mono text-[10.5px] tracking-[0.16em] text-[#7c7c8a]">CODE</span>
+          <input id="codeInput" class="code mono" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" />
+        </label>
+        <button id="verifyBtn" class="cta" type="submit">
+          <span id="verifyLabel">Verify and sign in</span>
+        </button>
+        <div class="mt-4 text-center">
+          <button type="button" id="backBtn" class="mono text-[10.5px] tracking-[0.14em] text-[#6b6b78] hover:text-[#9ca3af]">BACK</button>
+        </div>
+      </form>
+
+      <div id="errBox" class="hidden mt-5 rounded-lg border border-[#5c1b25] bg-[#1a0d11] px-3.5 py-2.5">
+        <p id="errText" class="text-[12px] text-[#f87171] leading-snug"></p>
+      </div>
+
+      <div class="mt-8 pt-5 border-t border-[#16161d] flex items-center justify-between">
+        <span class="mono text-[10px] tracking-[0.16em] text-[#3f3f4a]">RAVAGER v3.2.0</span>
+        <span class="mono text-[10px] tracking-[0.16em] text-[#3f3f4a]">SESSION 12H</span>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var credsStep = document.getElementById("credsStep");
+  var codeStep = document.getElementById("codeStep");
+  var userInput = document.getElementById("userInput");
+  var passInput = document.getElementById("passInput");
+  var codeInput = document.getElementById("codeInput");
+  var signInBtn = document.getElementById("signInBtn");
+  var signInLabel = document.getElementById("signInLabel");
+  var verifyBtn = document.getElementById("verifyBtn");
+  var verifyLabel = document.getElementById("verifyLabel");
+  var errBox = document.getElementById("errBox");
+  var errText = document.getElementById("errText");
+  var challenge = "";
+
+  var params = new URLSearchParams(window.location.search);
+  var next = params.get("next") || "/";
+  if (next.charAt(0) !== "/" || next.indexOf("//") === 0) next = "/";
+
+  // The install prints the user name at setup, so fill it in when it is known.
+  var remembered = "";
+  try { remembered = window.localStorage.getItem("ravager.user") || ""; } catch (_) {}
+  if (remembered) { userInput.value = remembered; }
+
+  function showStep(el) {
+    [credsStep, codeStep].forEach(function (s) { s.setAttribute("data-active", "0"); });
+    el.setAttribute("data-active", "1");
+    el.classList.remove("fade-in");
+    void el.offsetWidth;
+    el.classList.add("fade-in");
+  }
+
+  function fail(msg) {
+    errText.textContent = msg;
+    errBox.classList.remove("hidden");
+  }
+
+  function clearError() {
+    errBox.classList.add("hidden");
+    errText.textContent = "";
+  }
+
+  function busy(btn, label, text) {
+    btn.disabled = true;
+    label.textContent = text;
+  }
+
+  function idle(btn, label, text) {
+    btn.disabled = false;
+    label.textContent = text;
+  }
+
+  function postJSON(path, body) {
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+      credentials: "same-origin"
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (_) { data = null; }
+        if (!res.ok) {
+          var msg = (data && data.error) || text || (res.status + " " + res.statusText);
+          throw new Error(String(msg).trim());
+        }
+        return data;
+      });
+    });
+  }
+
+  document.getElementById("revealBtn").addEventListener("click", function () {
+    var shown = passInput.type === "password";
+    passInput.type = shown ? "text" : "password";
+    this.textContent = shown ? "HIDE" : "SHOW";
+  });
+
+  credsStep.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    clearError();
+    var user = userInput.value.trim();
+    var pass = passInput.value;
+    if (!user || !pass) { fail("Enter a user name and password."); return; }
+    busy(signInBtn, signInLabel, "Signing in\u2026");
+    postJSON("/api/login", { user: user, pass: pass }).then(function (data) {
+      try { window.localStorage.setItem("ravager.user", user); } catch (_) {}
+      if (data && data.two_factor) {
+        challenge = data.challenge || "";
+        idle(signInBtn, signInLabel, "Sign in");
+        passInput.value = "";
+        codeInput.value = "";
+        clearError();
+        showStep(codeStep);
+        codeInput.focus();
+        return;
+      }
+      window.location.replace(next);
+    }).catch(function (err) {
+      idle(signInBtn, signInLabel, "Sign in");
+      passInput.value = "";
+      passInput.setAttribute("data-tone", "bad");
+      fail(err.message || "Sign in failed.");
+      passInput.focus();
+    });
+  });
+
+  codeStep.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    clearError();
+    var code = codeInput.value.replace(/\D/g, "");
+    if (code.length !== 6) { fail("The code is six digits."); return; }
+    busy(verifyBtn, verifyLabel, "Verifying\u2026");
+    postJSON("/api/login/2fa", { challenge: challenge, code: code }).then(function () {
+      window.location.replace(next);
+    }).catch(function (err) {
+      idle(verifyBtn, verifyLabel, "Verify and sign in");
+      codeInput.value = "";
+      fail(err.message || "Verification failed.");
+      codeInput.focus();
+    });
+  });
+
+  document.getElementById("backBtn").addEventListener("click", function () {
+    clearError();
+    challenge = "";
+    showStep(credsStep);
+    passInput.focus();
+  });
+
+  userInput.addEventListener("input", function () {
+    this.removeAttribute("data-tone");
+    clearError();
+  });
+  passInput.addEventListener("input", function () {
+    this.removeAttribute("data-tone");
+    clearError();
+  });
+
+  (function () { if (passwordPrefill()) { passInput.focus(); } else { userInput.focus(); userInput.select(); } })();
+
+  function passwordPrefill() { return false; }
+})();
+</script>
+</body>
+</html>

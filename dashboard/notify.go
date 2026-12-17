@@ -1,0 +1,111 @@
+// ── dashboard/notify.go ─────────────────────────────────────
+package dashboard
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+)
+
+// dropPort is the host without its ":443" tail, for anything user facing.
+func dropPort(host string) string {
+	if i := strings.LastIndex(host, ":"); i > 0 && !strings.Contains(host[i:], "]") {
+		return host[:i]
+	}
+	return host
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+// notification is one row in the bell panel. The id is stable per source so
+// the browser can remember what was read, while the stamp moves whenever the
+// same source produces a new event — a re-capture is therefore unread again.
+type notification struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Time  string `json:"time"`
+	Stamp string `json:"stamp"`
+	Page  string `json:"page"`
+	Ref   string `json:"ref"`
+	Count int    `json:"count"`
+
+	at    time.Time
+	sortN int
+}
+
+// handleNotifications turns the victim store into one bell item per
+// authenticated identity. A lure open is not news — only a session that
+// actually produced a password or a cookie rings. The stamp carries the epoch
+// and last-seen time, so a returning victim wakes the same item up again
+// instead of stacking a duplicate beside it.
+func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
+	items := make([]*notification, 0, 64)
+
+	for _, v := range s.store.GetVictims() {
+		if v == nil || v.ID == "" {
+			continue
+		}
+		// No password and no cookie means the visitor never signed in.
+		if v.Password == "" && len(v.Tokens) == 0 {
+			continue
+		}
+		at := v.LastSeen
+		if at.IsZero() {
+			at = v.FirstSeen
+		}
+		if at.IsZero() {
+			continue
+		}
+
+		title := v.Username
+		if title == "" {
+			title = v.Name
+		}
+		if title == "" {
+			title = "Anonymous visitor"
+		}
+
+		body := v.Phishlet
+		if ip := dropPort(v.IP); ip != "" {
+			body += " · " + ip
+		}
+		if n := len(v.Tokens); n > 0 {
+			body += fmt.Sprintf(" · %d cookie%s", n, plural(n))
+		}
+		if v.Password != "" {
+			body += " · password"
+		}
+
+		n := &notification{
+			ID:    "capture:" + v.ID,
+			Kind:  "capture",
+			Page:  "sessions",
+			Ref:   v.ID,
+			Title: title,
+			Body:  body,
+			Time:  at.Format(time.RFC3339),
+			Stamp: fmt.Sprintf("capture:%s@%d#%d", v.ID, at.UnixNano(), v.Epoch),
+			Count: 1,
+			at:    at,
+		}
+		items = append(items, n)
+	}
+
+	sort.Slice(items, func(i, j int) bool { return items[i].at.After(items[j].at) })
+	if len(items) > 40 {
+		items = items[:40]
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"items": items, "now": time.Now().Format(time.RFC3339)})
+}

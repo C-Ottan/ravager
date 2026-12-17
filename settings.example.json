@@ -1,0 +1,10 @@
+{
+  "telegram_token": "",
+  "telegram_chat": "",
+  "dashboard_pass": "",
+  "admin_user": "",
+  "two_factor": false,
+  "admin_pass_hash": "",
+  "session_secret": "",
+  "setup_complete": false
+}

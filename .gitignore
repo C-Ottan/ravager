@@ -1,0 +1,33 @@
+# Runtime state. Every capture, token and lure lives here, and none of it
+# belongs in the repository: cloning the repo should give a clean install, not
+# somebody else's victims.
+data/
+logs/
+
+# Operator secrets. settings.json holds the dashboard password and the Telegram
+# bot token; committing it publishes both.
+settings.json
+
+# Lab certificates and keys. Production certs live in /etc/letsencrypt.
+*.pem
+*.key
+*.crt
+
+# Built binaries.
+ravager
+ravager.exe
+ravager-linux-amd64
+ravager-linux-arm64
+
+# Netscape cookie jars exported during testing.
+*.cookies.txt
+
+# Editor and OS noise.
+.DS_Store
+Thumbs.db
+*.swp
+
+# Backups and scratch files from local builds.
+*~
+*.tmp
+*.bak
