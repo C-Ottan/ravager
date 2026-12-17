@@ -1275,6 +1275,29 @@ func (ds *DataStore) victimByID(id string) *Victim {
 	return ds.victims[id]
 }
 
+// warnRedirectEscape logs a redirect whose host belongs to a proxied brand
+// family but has no proxy_hosts entry. That host is where a victim leaves the
+// proxy and finishes signing in on the real site, so it is worth a log line.
+func (e *Engine) warnRedirectEscape(loc string) {
+	u, err := url.Parse(loc)
+	if err != nil || u.Host == "" {
+		return
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "" || h == e.domain || strings.HasSuffix(h, "."+e.domain) {
+		return
+	}
+	if _, mapped := e.reverseHost[h]; mapped {
+		return
+	}
+	for parent := range e.parentDomains {
+		if h == parent || strings.HasSuffix(h, "."+parent) {
+			log.Printf("[RAVAGER] redirect escapes proxy: %s has no proxy_hosts entry", h)
+			return
+		}
+	}
+}
+
 func (e *Engine) modifyResponse(res *http.Response) error {
 	p := e.config.Get()
 	phishHost := ""
@@ -1329,6 +1352,7 @@ func (e *Engine) modifyResponse(res *http.Response) error {
 		if newLoc != loc {
 			res.Header.Set("Location", newLoc)
 		}
+		e.warnRedirectEscape(newLoc)
 	}
 	if cookies, ok := res.Header["Set-Cookie"]; ok {
 		rewritten := make([]string, 0, len(cookies))
