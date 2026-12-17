@@ -364,9 +364,11 @@ RAVAGER Dashboard listening on https://localhost:8443
 RAVAGER Reverse Proxy listening on https://localhost:443
 ```
 
-Above that, on a terminal, is the wordmark banner. It is skipped automatically
-when stdout is not a terminal, so a systemd unit logs stay plain. Force it with
-`RAVAGER_BANNER=1`, silence it with `RAVAGER_NO_BANNER=1`.
+Above that, on a terminal, is the two-pane header: the coloured panther mark on
+the left, the write-up on the right, and the operation setup printed beneath it.
+It is skipped automatically when stdout is not a terminal, so a systemd unit
+logs stay plain. Force it with `RAVAGER_BANNER=1`, silence it with
+`RAVAGER_NO_BANNER=1`.
 
 ### Signing in
 

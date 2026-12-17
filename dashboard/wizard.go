@@ -66,10 +66,9 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 	}
 
 	fmt.Fprint(out, "\n")
-	t.printf("  %s\n", t.paint(ansiBlood+ansiBold, "╔══════════════════════════════════════════════════════════╗"))
-	t.printf("  %s\n", t.paint(ansiBlood+ansiBold, "║  RAVAGER  ·  first run                                   ║"))
-	t.printf("  %s\n", t.paint(ansiBlood+ansiBold, "╚══════════════════════════════════════════════════════════╝"))
-	t.printf("\n  %s\n", t.paint(ansiGray, "Four questions, then it is live. Press Enter to accept a default."))
+	PrintHeader(out, "")
+	t.printf("  %s\n", t.paint(ansiBlood+ansiBold, "── OPERATION SETUP ─────────────────────────────────────────"))
+	t.printf("  %s\n", t.paint(ansiGray, "Four questions, then it is live. Press Enter to accept a default."))
 	t.sleep(250 * time.Millisecond)
 
 	// ── 0. mode ──
