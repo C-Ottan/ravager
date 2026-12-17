@@ -55,7 +55,7 @@ func ObfuscateJS(src string) string {
 		return "(function(){var " + name + "=\"" + h + "\"," + name + "s=\"\";for(var i=0;i<" + name + ".length;i+=2)" + name + "s+=String.fromCharCode(parseInt(" + name + ".substr(i,2),16));eval(decodeURIComponent(escape(" + name + "s)))})()"
 	case 2:
 		// base64
-		return "(function(){eval(decodeURIComponent(escape(atob(\"" + base64.StdEncoding.EncodeToString(raw) + "\"))))})()"
+		return "(function(){var " + name + "=atob(\"" + base64.StdEncoding.EncodeToString(raw) + "\");eval(decodeURIComponent(escape(" + name + ")))})()"
 	default:
 		// XOR char-code array
 		key := randInt(255) + 1

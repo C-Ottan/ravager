@@ -613,7 +613,6 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		TelegramChat  *string `json:"telegram_chat"`
 		DashboardPass *string `json:"dashboard_pass"`
 		AdminPass     *string `json:"admin_pass"`
-		AdminUser     *string `json:"admin_user"`
 		TwoFactor     *bool   `json:"two_factor"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -626,9 +625,8 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	if req.TelegramChat != nil {
 		s.settings.TelegramChat = *req.TelegramChat
 	}
-	if req.AdminUser != nil && strings.TrimSpace(*req.AdminUser) != "" {
-		s.settings.AdminUser = normalizeUsername(*req.AdminUser)
-	}
+	// admin_user is deliberately not accepted here: the login name is minted
+	// from the name pools and nothing, not even the operator, can change it.
 	if req.TwoFactor != nil {
 		s.settings.TwoFactor = *req.TwoFactor
 	}
@@ -643,10 +641,9 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// A password change rotates the session key, and a user name change moves
-	// the login. Re-issue the cookie for the operator making the change so the
-	// browser they are on stays signed in under the new name.
-	if req.AdminUser != nil || req.AdminPass != nil || req.DashboardPass != nil {
+	// A password change rotates the session key. Re-issue the cookie for the
+	// operator making the change so the browser they are on stays signed in.
+	if req.AdminPass != nil || req.DashboardPass != nil {
 		s.setSession(w, r, s.AdminName())
 	}
 	w.Header().Set("Content-Type", "application/json")

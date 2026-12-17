@@ -155,35 +155,68 @@ func TestSafeNext(t *testing.T) {
 	}
 }
 
-// TestChangeUsernameKeepsOperatorSignedIn checks the Settings > Account flow:
-// the new name is stored folded, the old one stops working, the new one logs
-// in, and the response re-issues a session for the browser that made the change.
-func TestChangeUsernameKeepsOperatorSignedIn(t *testing.T) {
+// TestUsernameIsPoolGenerated checks the login name is always FirstLast from
+// the two pools and never the guessable "admin" default.
+func TestUsernameIsPoolGenerated(t *testing.T) {
+	t.Chdir(t.TempDir())
+	s := newTestServer(t)
+	s.ensureAuth()
+
+	if !isPoolUsername(s.settings.AdminUser) {
+		t.Fatalf("admin user = %q, not a pool name", s.settings.AdminUser)
+	}
+	firsts, lasts := map[string]bool{}, map[string]bool{}
+	for _, f := range usernameFirst {
+		firsts[f] = true
+	}
+	for _, l := range usernameLast {
+		lasts[l] = true
+	}
+	if len(firsts) != 40 || len(lasts) != 38 {
+		t.Fatalf("pool sizes = %d/%d, want 40/38", len(firsts), len(lasts))
+	}
+	for i := 0; i < 200; i++ {
+		name := randomUsername(0)
+		if !isPoolUsername(name) {
+			t.Fatalf("randomUsername = %q, not FirstLast from the pools", name)
+		}
+	}
+}
+
+// TestSettingsCannotChangeUsername checks the login name is not editable: a
+// settings POST carrying admin_user is ignored and the stored name survives.
+func TestSettingsCannotChangeUsername(t *testing.T) {
 	t.Chdir(t.TempDir())
 	s := newTestServer(t)
 	pass := s.ensureAuth()
-	s.settings.SessionSecret = strings.Repeat("ab", 32)
-	s.mux = http.NewServeMux()
-	s.mux.HandleFunc("POST /api/settings", s.handleSettingsPost)
+	before := s.settings.AdminUser
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/settings", strings.NewReader(`{"admin_user":"  NightOwl "}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/settings", strings.NewReader(`{"admin_user":"NightOwl"}`))
 	req.Header.Set("Content-Type", "application/json")
 	s.handleSettingsPost(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("settings post = %d: %s", rec.Code, rec.Body.String())
 	}
-	if s.settings.AdminUser != "nightowl" {
-		t.Fatalf("admin user = %q, want folded nightowl", s.settings.AdminUser)
+	if s.settings.AdminUser != before {
+		t.Fatalf("admin user = %q, want unchanged %q", s.settings.AdminUser, before)
 	}
-	if !s.checkPassword("NightOwl", pass) {
-		t.Fatal("new username does not log in")
+	if !s.checkPassword(before, pass) {
+		t.Fatal("original username no longer logs in")
 	}
-	if s.checkPassword("root", pass) {
-		t.Fatal("old username still logs in")
+	if s.checkPassword("NightOwl", pass) {
+		t.Fatal("settings POST changed the username")
 	}
-	cookie := rec.Header().Get("Set-Cookie")
-	if !strings.Contains(cookie, "ravager_session=") {
-		t.Fatalf("no session re-issued after username change: %q", cookie)
+}
+
+// TestEnsureAuthReplacesNonPoolUsername checks a hand-edited or legacy name
+// (e.g. "admin") is replaced by a pool name on boot.
+func TestEnsureAuthReplacesNonPoolUsername(t *testing.T) {
+	t.Chdir(t.TempDir())
+	s := newTestServer(t)
+	s.settings.AdminUser = "admin"
+	s.ensureAuth()
+	if s.settings.AdminUser == "admin" || !isPoolUsername(s.settings.AdminUser) {
+		t.Fatalf("admin user = %q, want a pool name", s.settings.AdminUser)
 	}
 }

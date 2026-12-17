@@ -4157,16 +4157,9 @@ RENDERERS.settings = async () => {
       '<div class="eg-panel p-5">' +
         eyebrow("Account", "Current account details") +
         '<div class="space-y-3">' +
-          readout("Username", s.admin_user || "admin") +
+          readout("Username", s.admin_user || "—") +
           readout("Password", s.password_set ? "set — use Change password to rotate it" : "not set") +
         "</div>" +
-      "</div>" +
-      '<div class="eg-panel p-5">' +
-        eyebrow("Username", "Change your login name") +
-        '<div class="space-y-3">' +
-          field("setUser", "Username", s.admin_user || "admin", "text", "admin") +
-        "</div>" +
-        '<div class="pt-4"><button type="button" id="saveUser" class="h-[38px] px-5 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-bold uppercase tracking-[0.08em] shadow-[0_0_18px_rgba(239,35,60,0.3)]">Save username</button></div>' +
       "</div>" +
       '<div class="eg-panel p-5 lg:col-span-2">' +
         eyebrow("Password change", "Change your password") +
@@ -4224,11 +4217,7 @@ RENDERERS.after.settings = () => {
 
   const saveAll = async (extra) => {
     const body = Object.assign({}, extra);
-    const u = $("setUser"), p = $("setPass"), p2 = $("setPass2"), t = $("setToken"), c = $("setChat");
-    // Only send the user name when the caller asked to change it, so saving
-    // the Telegram tab cannot accidentally rewrite the login name.
-    if (u && extra && extra.__user) body.admin_user = u.value.trim();
-    if (extra) delete extra.__user;
+    const p = $("setPass"), p2 = $("setPass2"), t = $("setToken"), c = $("setChat");
     if (t) body.telegram_token = t.value.trim();
     if (c) body.telegram_chat = c.value.trim();
     if (p && p.value) {
@@ -4244,11 +4233,6 @@ RENDERERS.after.settings = () => {
     await renderCurrentView();
   };
 
-  $("saveUser") && $("saveUser").addEventListener("click", () => {
-    const u = $("setUser");
-    if (!u || !u.value.trim()) return toast("Enter a username", "err");
-    saveAll({ __user: true }).catch((err) => toast(err.message, "err"));
-  });
   $("saveProfile") && $("saveProfile").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("saveAlerts") && $("saveAlerts").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("testAlert") && $("testAlert").addEventListener("click", async () => {
@@ -4642,8 +4626,8 @@ function patchKpis() {
 // their own name, not the word "dashboard" again.
 function greetingFor(page) {
   if (page !== "dashboard") return (PAGE_META[page] || PAGE_META.dashboard).title;
-  const name = ((DB.settings || {}).admin_user || "").trim() || "admin";
-  return "Welcome, " + name;
+  const name = ((DB.settings || {}).admin_user || "").trim();
+  return name ? "Welcome, " + name : "Dashboard";
 }
 
 /* ── notifications ─────────────────────────────────────────── */
@@ -4836,7 +4820,7 @@ function wireNotifications() {
 // mountOperator keeps any operator name the chrome still carries in step with
 // the profile. The sidebar card is gone, so this is a no-op when nothing asks.
 function mountOperator() {
-  const name = ((DB.settings || {}).admin_user || "").trim() || "admin";
+  const name = ((DB.settings || {}).admin_user || "").trim();
   document.querySelectorAll("[data-admin-name]").forEach((n) => (n.textContent = name));
 }
 

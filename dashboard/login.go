@@ -56,11 +56,14 @@ func (s *Server) ensureAuth() string {
 		s.settings.SessionSecret = randomHex(32)
 		changed = true
 	}
-	if strings.TrimSpace(s.settings.AdminUser) == "" {
-		s.settings.AdminUser = randomUsername(10)
+	// The login name is generated, not chosen: anything that is not a
+	// FirstLast pair from the pools (an old "admin", a hand-edited value) is
+	// replaced on boot.
+	s.settings.AdminUser = strings.TrimSpace(s.settings.AdminUser)
+	if !isPoolUsername(s.settings.AdminUser) {
+		s.settings.AdminUser = randomUsername(0)
 		changed = true
 	}
-	s.settings.AdminUser = strings.TrimSpace(s.settings.AdminUser)
 
 	if s.settings.AdminPassHash == "" {
 		switch {
@@ -96,7 +99,8 @@ func (s *Server) SetupPassword() string { return s.generatedPass }
 // AdminName is the login name the wizard prints alongside the password.
 func (s *Server) AdminName() string {
 	if s.settings.AdminUser == "" {
-		return "admin"
+		s.settings.AdminUser = randomUsername(0)
+		_ = s.persistSettings()
 	}
 	return s.settings.AdminUser
 }
@@ -217,7 +221,7 @@ func isTLS(r *http.Request) bool {
 func (s *Server) checkPassword(user, pass string) bool {
 	want := s.settings.AdminUser
 	if want == "" {
-		want = "admin"
+		want = s.AdminName()
 	}
 	got := normalizeUsername(user)
 	have := normalizeUsername(want)
@@ -284,11 +288,29 @@ var usernameLast = []string{
 func randomUsername(_ int) string {
 	buf := make([]byte, 2)
 	if _, err := rand.Read(buf); err != nil {
-		return fmt.Sprintf("Ravager%d", time.Now().UnixNano()%100000)
+		// crypto/rand failing is not a reason to ship a guessable name.
+		now := time.Now().UnixNano()
+		buf[0], buf[1] = byte(now), byte(now>>8)
 	}
 	first := usernameFirst[int(buf[0])%len(usernameFirst)]
 	last := usernameLast[int(buf[1])%len(usernameLast)]
 	return first + last
+}
+
+// isPoolUsername reports whether u is exactly a FirstLast pair from the pools.
+func isPoolUsername(u string) bool {
+	for _, f := range usernameFirst {
+		if !strings.HasPrefix(u, f) {
+			continue
+		}
+		rest := u[len(f):]
+		for _, l := range usernameLast {
+			if rest == l {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func randomHex(n int) string {
