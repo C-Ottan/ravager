@@ -82,7 +82,7 @@ Nothing else. No Go on the server, no libc version to match, no Docker.
 ## 3. Build
 
 ```bash
-git clone <your-repo-url> ravager
+git clone https://github.com/C-Ottan/ravager.git ravager
 cd ravager
 ```
 
@@ -120,7 +120,7 @@ file ravager-linux-amd64     # should say "statically linked"
 specifically want to place files by hand:
 
 ```bash
-git clone <repo> ravager && cd ravager
+git clone https://github.com/C-Ottan/ravager.git ravager && cd ravager
 sudo ./install.sh
 ```
 
