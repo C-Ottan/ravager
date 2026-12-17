@@ -231,6 +231,22 @@ func (ds *DataStore) SetTelegramClient(tg *TelegramClient) {
 	ds.mu.Unlock()
 }
 
+// NotifyTelegram sends an operator alert through the configured Telegram
+// client. It is a no-op when Telegram is not configured, and the lock is
+// released before the network call so a slow Telegram API never stalls
+// capture writes.
+func (ds *DataStore) NotifyTelegram(msg string) {
+	if ds == nil || msg == "" {
+		return
+	}
+	ds.mu.Lock()
+	tg := ds.telegram
+	ds.mu.Unlock()
+	if tg != nil {
+		tg.SendAlert(msg)
+	}
+}
+
 // SetWebhook sets the notifier used by any phishlet without its own.
 func (ds *DataStore) SetWebhook(w *WebhookNotifier) {
 	ds.mu.Lock()

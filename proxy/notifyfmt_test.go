@@ -3,6 +3,7 @@ package proxy
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBotStoreBehaviouralAutoBlock(t *testing.T) {
@@ -82,5 +83,19 @@ func TestFmtDailyReportCleanAndErrors(t *testing.T) {
 	msg2 := FmtDailyReport(DailyReport{Host: "vps", ErrorLines: []string{"2026/12/17 error: boom"}})
 	if !strings.Contains(msg2, "error: boom") || !strings.Contains(msg2, "attached") {
 		t.Errorf("daily report did not include error lines:\n%s", msg2)
+	}
+}
+
+func TestFmtDomainFlaggedAndRecovered(t *testing.T) {
+	alert := DomainAlert{Domain: "phish.example", Categories: []string{"phishing / deceptive site"}, Checked: time.Unix(1700000000, 0).UTC()}
+	msg := FmtDomainFlagged(alert)
+	for _, want := range []string{"DOMAIN FLAGGED", "phish.example", "phishing / deceptive site"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("flagged message missing %q:\n%s", want, msg)
+		}
+	}
+	clear := FmtDomainRecovered(alert)
+	if !strings.Contains(clear, "DOMAIN CLEARED") || !strings.Contains(clear, "phish.example") {
+		t.Errorf("recovered message wrong:\n%s", clear)
 	}
 }

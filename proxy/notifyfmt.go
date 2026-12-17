@@ -190,3 +190,45 @@ func shortDur(d time.Duration) string {
 	}
 	return fmt.Sprintf("%dm", mins)
 }
+
+// DomainAlert is the data behind a Safe Browsing domain reputation alert.
+type DomainAlert struct {
+	Domain     string
+	Categories []string
+	Checked    time.Time
+}
+
+// FmtDomainFlagged renders the alert sent when a phish domain starts showing up
+// in Google Safe Browsing. It is deliberately loud: every link on that domain
+// now opens behind a browser warning.
+func FmtDomainFlagged(a DomainAlert) string {
+	cats := strings.Join(a.Categories, ", ")
+	if cats == "" {
+		cats = "listed"
+	}
+	when := a.Checked.UTC().Format("2006-01-02 15:04:05 UTC")
+	var b strings.Builder
+	b.WriteString("<b>\U0001F6A8 RAVAGER \u2014 DOMAIN FLAGGED</b>\n")
+	b.WriteString("\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n")
+	b.WriteString("<b>Domain</b>  " + code(a.Domain) + "\n")
+	b.WriteString("<b>Status</b>  \u26A0 flagged by Google Safe Browsing\n")
+	b.WriteString("<b>Threat</b>  " + esc(cats) + "\n")
+	b.WriteString("<b>Checked</b>  " + esc(when) + "\n")
+	b.WriteString("\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n")
+	b.WriteString("Chrome and Edge will show a warning to every visitor on this domain.\n")
+	b.WriteString("Stop sending links on it and move the campaign to a clean domain.")
+	return b.String()
+}
+
+// FmtDomainRecovered is sent once when a previously flagged domain drops off
+// the Safe Browsing list.
+func FmtDomainRecovered(a DomainAlert) string {
+	when := a.Checked.UTC().Format("2006-01-02 15:04:05 UTC")
+	return "<b>\u2705 RAVAGER \u2014 DOMAIN CLEARED</b>\n" +
+		"\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n" +
+		"<b>Domain</b>  " + code(a.Domain) + "\n" +
+		"<b>Status</b>  no longer listed by Google Safe Browsing\n" +
+		"<b>Checked</b>  " + esc(when) + "\n" +
+		"\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n" +
+		"Browser warnings should clear after their cache refreshes."
+}

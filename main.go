@@ -125,6 +125,7 @@ func main() {
 	}
 
 	dash := dashboard.NewServer(store, mgr, lures)
+	dashboard.StartDomainMonitor(dash)
 	dashboard.StartDailyReport(store, *logFile)
 
 	// The panel can live on its own hostname (already pointed at this box).

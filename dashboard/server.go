@@ -41,6 +41,10 @@ type Server struct {
 	// generatedPass is the plaintext password minted during this boot, held
 	// only so the start-up summary can print it once.
 	generatedPass string
+
+	// rep holds the latest Google Safe Browsing verdict per phish host.
+	rep        *domainRepStore
+	repCheckMu sync.Mutex
 }
 
 // Settings is settings.json. The dashboard password is stored as a bcrypt
@@ -79,6 +83,7 @@ func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStor
 		mgr:      mgr,
 		lures:    lures,
 		ui:       root,
+		rep:      newDomainRepStore(domainRepPath),
 	}
 
 	// The dashboard is never open. A fresh install gets a signed session key, an
@@ -101,6 +106,8 @@ func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStor
 	s.mux.HandleFunc("GET /api/phishlets", s.handlePhishlets)
 	s.mux.HandleFunc("GET /api/domains", s.handleDomains)
 	s.mux.HandleFunc("POST /api/domains/check", s.handleDomainCheck)
+	s.mux.HandleFunc("GET /api/domains/reputation", s.handleDomainRepGet)
+	s.mux.HandleFunc("POST /api/domains/reputation", s.handleDomainRepCheck)
 	s.mux.HandleFunc("POST /api/victims/delete", s.handleVictimsBulkDelete)
 	s.mux.HandleFunc("POST /api/2fa/start", s.handleTwoFactorStart)
 	s.mux.HandleFunc("POST /api/2fa/verify", s.handleTwoFactorVerify)
@@ -111,6 +118,7 @@ func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStor
 	s.mux.HandleFunc("POST /api/webhook/test", s.handleWebhookTest)
 	s.mux.HandleFunc("GET /api/lures", s.handleLures)
 	s.mux.HandleFunc("POST /api/lures", s.handleLureCreate)
+	s.mux.HandleFunc("POST /api/lures/batch", s.handleLureBatch)
 	s.mux.HandleFunc("DELETE /api/lures/{id}", s.handleLureDelete)
 	s.mux.HandleFunc("POST /api/lures/{id}/pause", s.handleLurePause)
 	s.mux.HandleFunc("GET /api/overview", s.handleOverview)
@@ -489,20 +497,20 @@ func (s *Server) lureURL(l *proxy.Lure) string {
 	return "https://" + host + l.Path
 }
 
-func (s *Server) handleLures(w http.ResponseWriter, r *http.Request) {
-	type row struct {
-		*proxy.Lure
-		URL  string `json:"url"`
-		Host string `json:"host"`
-	}
-	list := s.lures.List()
-	out := make([]row, 0, len(list))
+type lureRow struct {
+	*proxy.Lure
+	URL  string `json:"url"`
+	Host string `json:"host"`
+}
+
+// lureRows attaches the public URL and host to each lure. A lure built on a
+// subdomain answers on that host, which routes to the campaign through the
+// domain suffix match; otherwise it uses the campaign's landing host.
+func (s *Server) lureRows(list []*proxy.Lure) []lureRow {
+	out := make([]lureRow, 0, len(list))
 	for _, l := range list {
-		url := ""
 		host := ""
 		if l.Sub != "" {
-			// A lure built on a subdomain answers on that host, which routes to
-			// the campaign through the domain suffix match.
 			if c, ok := s.mgr.Campaigns().Get(l.Phishlet); ok && c.Domain != "" {
 				host = l.Sub + "." + c.Domain
 			}
@@ -510,13 +518,52 @@ func (s *Server) handleLures(w http.ResponseWriter, r *http.Request) {
 		if host == "" {
 			host = s.landingFor(l.Phishlet)
 		}
+		url := ""
 		if host != "" {
 			url = "https://" + host + l.Path
 		}
-		out = append(out, row{Lure: l, URL: url, Host: host})
+		out = append(out, lureRow{Lure: l, URL: url, Host: host})
+	}
+	return out
+}
+
+func (s *Server) handleLures(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(s.lureRows(s.lures.List()))
+}
+
+// handleLureBatch creates one lure per contact in a single request. Each lure
+// gets its own random path so a mailing list never shares a single link.
+func (s *Server) handleLureBatch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Count    int    `json:"count"`
+		Phishlet string `json:"phishlet"`
+		Sub      string `json:"sub"`
+		Note     string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(req.Phishlet)
+	if name == "" {
+		name = s.primaryName()
+	}
+	if name == "" {
+		http.Error(w, "no phishlet loaded", http.StatusNotFound)
+		return
+	}
+	if s.mgr.Phishlet(name) == nil && s.mgr.Config(name) == nil {
+		http.Error(w, "unknown phishlet "+name, http.StatusBadRequest)
+		return
+	}
+	made, err := s.lures.AddBatch(name, req.Sub, req.Note, req.Count)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(out)
+	json.NewEncoder(w).Encode(s.lureRows(made))
 }
 
 func (s *Server) handleLureCreate(w http.ResponseWriter, r *http.Request) {

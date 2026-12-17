@@ -144,6 +144,38 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A phish domain that Google Safe Browsing has listed rings the bell with
+	// the threat category, so a burned domain is visible without opening the
+	// Domains page. The stamp is pinned to the moment it was flagged, not to
+	// every later poll.
+	if s.rep != nil {
+		for _, rep := range s.rep.snapshot() {
+			if !rep.Flagged || rep.Checked.IsZero() {
+				continue
+			}
+			at := rep.Since
+			if at.IsZero() {
+				at = rep.Checked
+			}
+			cats := strings.Join(rep.Categories, ", ")
+			if cats == "" {
+				cats = "listed"
+			}
+			items = append(items, &notification{
+				ID:    "domain:" + rep.Domain,
+				Kind:  "domain",
+				Page:  "domains",
+				Ref:   rep.Domain,
+				Title: "Domain flagged: " + rep.Domain,
+				Body:  "Google Safe Browsing \u00b7 " + cats,
+				Time:  at.Format(time.RFC3339),
+				Stamp: fmt.Sprintf("domain:%s@%d", rep.Domain, at.UnixNano()),
+				Count: 1,
+				at:    at,
+			})
+		}
+	}
+
 	sort.Slice(items, func(i, j int) bool { return items[i].at.After(items[j].at) })
 	if len(items) > 40 {
 		items = items[:40]

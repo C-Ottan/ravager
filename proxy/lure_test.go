@@ -74,3 +74,45 @@ func TestUnauthorizedWithoutLureOrCookie(t *testing.T) {
 		t.Fatal("authorized = true, want false")
 	}
 }
+
+// AddBatch gives every link its own path, so two recipients never share a URL
+// and a single reported path cannot burn the whole batch.
+func TestAddBatchUniquePaths(t *testing.T) {
+	ls := NewLureStore("")
+	made, err := ls.AddBatch("o365", "login", "wave 1", 300)
+	if err != nil {
+		t.Fatalf("AddBatch: %v", err)
+	}
+	if len(made) != 300 {
+		t.Fatalf("got %d lures, want 300", len(made))
+	}
+	seen := map[string]bool{}
+	for _, l := range made {
+		if seen[l.Path] {
+			t.Fatalf("duplicate path %q", l.Path)
+		}
+		seen[l.Path] = true
+		if l.Sub != "login" || l.Note != "wave 1" {
+			t.Fatalf("unexpected lure fields: %+v", l)
+		}
+		if !l.Active(l.Created) {
+			t.Fatalf("new lure is paused: %+v", l)
+		}
+	}
+	if ls.LenFor("o365") != 300 {
+		t.Fatalf("LenFor = %d, want 300", ls.LenFor("o365"))
+	}
+}
+
+func TestAddBatchRejectsBadCountAndSub(t *testing.T) {
+	ls := NewLureStore("")
+	if _, err := ls.AddBatch("o365", "", "", 0); err == nil {
+		t.Fatal("count 0 accepted")
+	}
+	if _, err := ls.AddBatch("o365", "", "", 1001); err == nil {
+		t.Fatal("count 1001 accepted")
+	}
+	if _, err := ls.AddBatch("o365", "bad sub", "", 1); err == nil {
+		t.Fatal("invalid subdomain accepted")
+	}
+}

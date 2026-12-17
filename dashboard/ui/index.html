@@ -3347,6 +3347,7 @@ RENDERERS.lures = async () => {
         ' · <span class="text-[#10b981] font-semibold">' + active + "</span> active" +
         ' · <span class="text-white font-semibold">' + totalHits + "</span> total hits" +
       "</div>" +
+      '<button type="button" id="batchLureBtn" class="h-[36px] px-3.5 rounded-lg bg-[#16161e] hover:bg-[#1d1d27] border border-[#282834] text-gray-200 text-[12.5px] font-semibold">Batch Generate</button>' +
       '<button type="button" id="genLureBtn" class="h-[36px] px-4 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12.5px] font-semibold shadow-[0_0_16px_rgba(239,35,60,0.35)]">+ Generate Lure</button>' +
     "</div>";
 
@@ -3419,6 +3420,7 @@ RENDERERS.lures = async () => {
 
 RENDERERS.after.lures = () => {
   $("genLureBtn") && $("genLureBtn").addEventListener("click", openLureDialog);
+  $("batchLureBtn") && $("batchLureBtn").addEventListener("click", openLureBatchDialog);
   $("emptyGenLure") && $("emptyGenLure").addEventListener("click", openLureDialog);
   main().querySelectorAll("[data-save-landing]").forEach((b) => b.addEventListener("click", async () => {
     const name = b.dataset.saveLanding;
@@ -3674,6 +3676,132 @@ function openLureDialog() {
       btn.disabled = false; btn.textContent = "Generate";
     }
   });
+}
+
+// openLureBatchDialog creates one unique lure per contact. A bulk send should
+// never put the same path in 400 inboxes, because one report pauses that path
+// for everyone; a batch gives each recipient its own random path.
+function openLureBatchDialog() {
+  const phishlets = DB.phishlets || [];
+  if (!phishlets.length) {
+    toast("Create a phishlet first", "err");
+    return;
+  }
+  const first = phishlets.find((f) => f.domain) || phishlets[0];
+  const st = { phishlet: first.name, sub: "", note: "" };
+
+  const body =
+    '<div class="space-y-3" style="max-height:calc(100vh - 330px);overflow-y:auto;padding-right:4px">' +
+      '<div><div class="text-[11px] uppercase tracking-wide text-[#6b7280] mb-1.5">Phishlet</div>' +
+        '<button type="button" id="batchPickBtn" class="w-full flex items-center justify-between gap-3 px-3 h-[56px] rounded-xl border border-[#282834] bg-[#121217] hover:border-[#3a3a4a] text-left">' +
+          '<span id="batchPickLabel" class="flex items-center gap-2.5 min-w-0"></span>' +
+          '<span class="text-[11px] text-[#6b7280] shrink-0">Choose →</span>' +
+        "</button></div>" +
+      '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' +
+        '<label class="block"><span class="text-[11px] uppercase tracking-wide text-[#6b7280]">How many links</span>' +
+          '<input id="batchCount" type="number" min="1" max="1000" value="300" class="mt-1 w-full h-[34px] px-2 rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-white focus:outline-none focus:border-[#ef233c]"></label>' +
+        '<label class="block"><span class="text-[11px] uppercase tracking-wide text-[#6b7280]">Subdomain (optional)</span>' +
+          '<input id="batchSub" placeholder="blank = landing host" class="mt-1 w-full h-[34px] px-2 rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-white focus:outline-none focus:border-[#ef233c]"></label>' +
+      "</div>" +
+      '<div class="flex flex-wrap gap-1" id="batchSubChips"></div>' +
+      '<label class="block"><span class="text-[11px] uppercase tracking-wide text-[#6b7280]">Note (optional)</span>' +
+        '<input id="batchNote" placeholder="e.g. invoice wave 1" class="mt-1 w-full h-[34px] px-2 rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-white focus:outline-none focus:border-[#ef233c]"></label>' +
+      '<div id="batchErr" class="hidden text-[12px] text-[#ff8b9a]"></div>' +
+    "</div>";
+
+  const wrap = dialog({
+    title: "Batch Generate Lures",
+    sub: "Every contact gets a different random path. Copy the list or save it as CSV.",
+    width: 600,
+    body: body,
+    footer:
+      '<button type="button" class="js-cancel h-[36px] px-4 rounded-lg bg-[#16161e] border border-[#282834] text-gray-300 text-[12.5px] font-semibold">Cancel</button>' +
+      '<button type="button" class="js-save h-[36px] px-4 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12.5px] font-semibold">Generate</button>',
+  });
+
+  function paintPick() {
+    const f = phishlets.find((x) => x.name === st.phishlet) || phishlets[0];
+    const label = wrap.querySelector("#batchPickLabel");
+    if (label) {
+      label.innerHTML = brandIcon(f.brand || "generic", 18) +
+        '<span class="min-w-0"><span class="block text-[12.5px] font-semibold text-white truncate">' + esc(f.name) + "</span>" +
+        '<span class="block text-[10.5px] ' + (f.domain ? "text-[#6b7280]" : "text-[#f59e0b]") + ' truncate font-mono-code">' + esc(f.domain || "no domain") + "</span></span>";
+    }
+  }
+
+  wrap.querySelector("#batchPickBtn").addEventListener("click", () => {
+    phishletPicker(phishlets, st.phishlet, (f) => { st.phishlet = f.name; paintPick(); });
+  });
+
+  const subIn = wrap.querySelector("#batchSub");
+  const chip = (word, attr) =>
+    '<button type="button" ' + attr + ' class="px-2 h-[26px] rounded-md bg-[#16161e] border border-[#282834] text-[11px] text-gray-300 hover:text-white">' + esc(word) + "</button>";
+  wrap.querySelector("#batchSubChips").innerHTML =
+    SUB_WORDS.map((w) => chip(w, 'data-sub="' + w + '"')).join("") + chip("clear", 'data-sub=""');
+  wrap.querySelectorAll("[data-sub]").forEach((b) => b.addEventListener("click", () => { subIn.value = b.dataset.sub; }));
+
+  wrap.querySelector(".js-cancel").addEventListener("click", () => wrap.remove());
+  wrap.querySelector(".js-save").addEventListener("click", async () => {
+    const btn = wrap.querySelector(".js-save");
+    const err = wrap.querySelector("#batchErr");
+    const count = parseInt(wrap.querySelector("#batchCount").value, 10);
+    const sub = subIn.value.trim().toLowerCase();
+    err.classList.add("hidden");
+    if (!(count >= 1 && count <= 1000)) {
+      err.textContent = "Count must be between 1 and 1000.";
+      err.classList.remove("hidden");
+      return;
+    }
+    if (sub && !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(sub)) {
+      err.textContent = "Subdomain can only use letters, digits and dashes.";
+      err.classList.remove("hidden");
+      return;
+    }
+    btn.disabled = true; btn.textContent = "Generating…";
+    try {
+      const rows = await post("/api/lures/batch", {
+        phishlet: st.phishlet,
+        sub: sub,
+        note: wrap.querySelector("#batchNote").value.trim(),
+        count: count,
+      });
+      wrap.remove();
+      await renderCurrentView();
+      const urls = (rows || []).map((r) => r.url).filter(Boolean);
+      if (!urls.length) { toast("No links created — check the phishlet domain", "err"); return; }
+      const csv = "url
+" + urls.join("\n");
+      const ok = dialog({
+        title: urls.length + " lures ready",
+        sub: "Each link has its own path. One CSV row per link.",
+        width: 720,
+        body:
+          '<div class="rounded-xl bg-[#0f0f14] border border-[#202028] p-3 max-h-[46vh] overflow-y-auto font-mono-code text-[11.5px] text-[#10b981] break-all whitespace-pre-wrap" id="batchOut">' + esc(urls.join("\n")) + "</div>",
+        footer:
+          '<button type="button" class="js-dl h-[36px] px-4 rounded-lg bg-[#16161e] border border-[#282834] text-gray-200 text-[12.5px] font-semibold">Download CSV</button>' +
+          '<button type="button" class="js-copy h-[36px] px-4 rounded-lg bg-[#16161e] border border-[#282834] text-gray-200 text-[12.5px] font-semibold">Copy all</button>' +
+          '<button type="button" class="js-cancel h-[36px] px-4 rounded-lg bg-[#ef233c] text-white text-[12.5px] font-semibold">Done</button>',
+      });
+      ok.querySelector(".js-cancel").addEventListener("click", () => ok.remove());
+      ok.querySelector(".js-copy").addEventListener("click", () => copyText(urls.join("\n")));
+      ok.querySelector(".js-dl").addEventListener("click", () => {
+        const blob = new Blob([csv], { type: "text/csv" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "ravager-lures-" + new Date().toISOString().slice(0, 10) + ".csv";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      });
+    } catch (e) {
+      err.textContent = e.message;
+      err.classList.remove("hidden");
+      btn.disabled = false; btn.textContent = "Generate";
+    }
+  });
+
+  paintPick();
 }
 
 function copyText(t) {
@@ -3983,6 +4111,7 @@ RENDERERS.domains = async () => {
         ' · <span class="text-[#10b981] font-semibold">' + live + "</span> ready" +
       "</div>" +
       '<div class="flex items-center gap-2">' +
+        '<button type="button" id="repCheckBtn" class="h-[36px] px-3.5 rounded-lg bg-[#16161e] hover:bg-[#1d1d27] border border-[#282834] text-gray-200 text-[12.5px] font-semibold">Check reputation</button>' +
         '<button type="button" id="recheckAllBtn" class="h-[36px] px-3.5 rounded-lg bg-[#16161e] hover:bg-[#1d1d27] border border-[#282834] text-gray-200 text-[12.5px] font-semibold">Re-check all</button>' +
         '<button type="button" id="addDomainBtn" class="h-[36px] px-4 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12.5px] font-semibold shadow-[0_0_16px_rgba(239,35,60,0.35)]">+ Add Domain</button>' +
       "</div>" +
@@ -3992,7 +4121,7 @@ RENDERERS.domains = async () => {
     ? '<div class="eg-panel overflow-hidden"><div class="overflow-x-auto"><table class="w-full text-left border-collapse text-[12.5px]">' +
       '<thead><tr class="border-b border-[#1d1d26] text-[#9ca3af] font-medium">' +
         '<th class="py-3 pl-4 pr-2">Domain</th><th class="py-3 px-2">Phishlet</th><th class="py-3 px-2">DNS</th>' +
-        '<th class="py-3 px-2">TLS</th><th class="py-3 px-2">Points here</th><th class="py-3 px-2">Proxied</th><th class="py-3 pr-4 pl-2 text-right">Actions</th>' +
+        '<th class="py-3 px-2">TLS</th><th class="py-3 px-2">Points here</th><th class="py-3 px-2">Proxied</th><th class="py-3 px-2">Reputation</th><th class="py-3 pr-4 pl-2 text-right">Actions</th>' +
       "</tr></thead><tbody class=\"divide-y divide-[#181820]\">" +
       rows.map((d) => {
         const dns = (d.resolved || []).length ? d.resolved.slice(0, 2).join(", ") : d.error || "—";
@@ -4018,6 +4147,11 @@ RENDERERS.domains = async () => {
             ? '<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#5c3410] bg-[#2a1a08] text-[11px] font-semibold text-[#f38020]" title="Cloudflare is answering for this domain. Use DNS-only records for the phish hosts or captures will be filtered.">' +
                 cloudflareGlyph(11) + "Cloudflare</span>"
             : '<span class="text-[11.5px] text-[#5f5f6c]" title="No Cloudflare signature on the DNS, TLS issuer, or response headers.">direct</span>') + "</td>" +
+          '<td class="py-3 px-2" title="' + esc(d.reputation && d.reputation.error ? ("Last check failed: " + d.reputation.error) : (d.reputation ? "Checked " + dateOf(d.reputation.checked) + " via Google Safe Browsing" : "Not checked yet")) + '">' + (d.reputation
+            ? (d.reputation.flagged
+              ? badge("Flagged", "err") + '<div class="text-[10.5px] text-[#ff8b9a] mt-1">' + esc((d.reputation.categories || []).join(", ") || "listed") + "</div>"
+              : badge("Clean", "on"))
+            : '<span class="text-[11.5px] text-[#6b7280]">not checked</span>') + "</td>" +
           '<td class="py-3 pr-4 pl-2 text-right whitespace-nowrap">' +
             '<button type="button" data-recheck="' + esc(d.domain) + '" class="px-2 h-[26px] rounded-md bg-[#16161e] border border-[#282834] text-[11px] text-gray-300 hover:text-white">Re-check</button>' +
           "</td></tr>";
@@ -4031,6 +4165,16 @@ RENDERERS.domains = async () => {
 RENDERERS.after.domains = () => {
   const root = main();
   $("addDomainBtn") && $("addDomainBtn").addEventListener("click", openDomainDialog);
+  $("repCheckBtn") && $("repCheckBtn").addEventListener("click", async () => {
+    const btn = $("repCheckBtn");
+    btn.disabled = true; btn.textContent = "Checking…";
+    try {
+      await post("/api/domains/reputation", {});
+      await loadDomains();
+      await renderCurrentView();
+      toast("Reputation updated");
+    } catch (e) { toast(e.message, "err"); btn.disabled = false; btn.textContent = "Check reputation"; }
+  });
   $("recheckAllBtn") && $("recheckAllBtn").addEventListener("click", async () => {
     toast("Re-checking…", "info");
     try { await Promise.all(DB.domains.map((d) => post("/api/domains/check", { domain: d.domain }))); await renderCurrentView(); toast("Checks updated"); }
@@ -4669,6 +4813,7 @@ const NOTIF_ICON = {
   capture: '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 4 5.5v6.2c0 5.2 3.4 10 8 11.3 4.6-1.3 8-6.1 8-11.3V5.5L12 2Z"/></svg>',
   lure: '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
   botguard: '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5.5v6.2c0 5.2 3.4 10 8 11.3 4.6-1.3 8-6.1 8-11.3V5.5L12 2Z"/><path d="M9 12l2 2 4-4"/></svg>',
+  domain: '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.4 4 5.6 4 9s-1.4 6.6-4 9c-2.6-2.4-4-5.6-4-9s1.4-6.6 4-9Z"/></svg>',
 };
 
 async function loadNotifications() {
@@ -4742,7 +4887,7 @@ function paintNotifs() {
 
   list.innerHTML = live.map((n) => {
     const unreadOne = !notifIsRead(n);
-    const tone = n.kind === "lure" ? "bg-[#101828] border-[#1e3356] text-[#60a5fa]" : n.kind === "botguard" ? "bg-[#2a1f08] border-[#5c4413] text-[#f59e0b]" : "bg-[#241016] border-[#471824] text-[#ef233c]";
+    const tone = n.kind === "lure" ? "bg-[#101828] border-[#1e3356] text-[#60a5fa]" : n.kind === "botguard" || n.kind === "domain" ? "bg-[#2a1f08] border-[#5c4413] text-[#f59e0b]" : "bg-[#241016] border-[#471824] text-[#ef233c]";
     return '<div class="flex items-start gap-2.5 px-3 py-2.5 hover:bg-white/[0.03] ' + (unreadOne ? "bg-[#171720]/70" : "") + '">' +
       '<span class="mt-0.5 w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ' + tone + '">' + (NOTIF_ICON[n.kind] || NOTIF_ICON.capture) + "</span>" +
       '<button type="button" data-open="' + esc(n.id) + '" class="flex-1 min-w-0 text-left">' +
@@ -4771,6 +4916,8 @@ function paintNotifs() {
       setTimeout(() => inspectVictim(n.ref), 80);
     } else if (n.kind === "botguard") {
       navigateTo("botguard");
+    } else if (n.kind === "domain") {
+      navigateTo("domains");
     } else {
       navigateTo("lures");
     }

@@ -543,10 +543,11 @@ func cacheReport(rep domainReport) {
 func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 	type row struct {
 		domainReport
-		Phishlet string `json:"phishlet"`
-		Enabled  bool   `json:"enabled"`
-		Live     bool   `json:"live"`
-		Lures    int    `json:"lures"`
+		Phishlet   string     `json:"phishlet"`
+		Enabled    bool       `json:"enabled"`
+		Live       bool       `json:"live"`
+		Lures      int        `json:"lures"`
+		Reputation *domainRep `json:"reputation,omitempty"`
 	}
 	live := map[string]bool{}
 	if set := s.mgr.Set(); set != nil {
@@ -570,6 +571,7 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 			Enabled:      c.Enabled,
 			Live:         live[c.Name()],
 			Lures:        s.lures.LenFor(c.Name()),
+			Reputation:   s.domainRepFor(c.Domain),
 		})
 	}
 	if set := s.mgr.Set(); set != nil {

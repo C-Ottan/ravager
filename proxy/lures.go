@@ -114,13 +114,20 @@ func (ls *LureStore) Add(phishlet, path, note string) (*Lure, error) {
 // AddWithSub creates a lure that is reached through sub.phish-domain rather
 // than the campaign's landing host. A lure entry is a host plus a path, and the
 // host is what the visitor actually types into a browser.
-func (ls *LureStore) AddWithSub(phishlet, sub, path, note string) (*Lure, error) {
+func normalizeLureSub(sub string) (string, error) {
 	sub = strings.ToLower(strings.TrimSpace(sub))
 	sub = strings.TrimSuffix(sub, ".")
-	if sub != "" {
-		if !subdomainRe.MatchString(sub) {
-			return nil, fmt.Errorf("invalid subdomain %q", sub)
-		}
+	if sub != "" && !subdomainRe.MatchString(sub) {
+		return "", fmt.Errorf("invalid subdomain %q", sub)
+	}
+	return sub, nil
+}
+
+func (ls *LureStore) AddWithSub(phishlet, sub, path, note string) (*Lure, error) {
+	var err error
+	sub, err = normalizeLureSub(sub)
+	if err != nil {
+		return nil, err
 	}
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -145,6 +152,74 @@ func (ls *LureStore) AddWithSub(phishlet, sub, path, note string) (*Lure, error)
 	ls.items[l.ID] = l
 	ls.save()
 	return l, nil
+}
+
+// AddBatch creates n lures for one phishlet in one save. Every lure gets its
+// own random path, so a batch of recipients never shares a single link: if one
+// link is reported and paused, the rest of the batch stays live.
+func (ls *LureStore) AddBatch(phishlet, sub, note string, n int) ([]*Lure, error) {
+	if n < 1 {
+		return nil, fmt.Errorf("count must be at least 1")
+	}
+	if n > 1000 {
+		return nil, fmt.Errorf("count must be 1000 or fewer")
+	}
+	var err error
+	sub, err = normalizeLureSub(sub)
+	if err != nil {
+		return nil, err
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	takenPath := make(map[string]bool, len(ls.items)+n)
+	takenID := make(map[string]bool, len(ls.items)+n)
+	for id, l := range ls.items {
+		takenID[id] = true
+		takenPath[l.Path] = true
+	}
+	now := time.Now()
+	made := make([]*Lure, 0, n)
+	for i := 0; i < n; i++ {
+		path := ""
+		for tries := 0; tries < 32; tries++ {
+			p := randomPath()
+			if !takenPath[p] {
+				path = p
+				break
+			}
+		}
+		if path == "" {
+			return nil, fmt.Errorf("could not allocate a unique lure path")
+		}
+		id := ""
+		for tries := 0; tries < 32; tries++ {
+			cand := hex.EncodeToString(mustRand(6))
+			if !takenID[cand] {
+				id = cand
+				break
+			}
+		}
+		if id == "" {
+			return nil, fmt.Errorf("could not allocate a unique lure id")
+		}
+		l := &Lure{
+			ID:       id,
+			Phishlet: phishlet,
+			Sub:      sub,
+			Path:     path,
+			Note:     note,
+			Created:  now,
+		}
+		if err := l.compile(); err != nil {
+			return nil, fmt.Errorf("invalid path %q: %w", path, err)
+		}
+		takenPath[path] = true
+		takenID[id] = true
+		ls.items[id] = l
+		made = append(made, l)
+	}
+	ls.save()
+	return made, nil
 }
 
 var subdomainRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
