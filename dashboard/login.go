@@ -219,12 +219,18 @@ func (s *Server) checkPassword(user, pass string) bool {
 	if want == "" {
 		want = "admin"
 	}
-	got := strings.ToLower(strings.TrimSpace(user))
-	have := strings.ToLower(strings.TrimSpace(want))
+	got := normalizeUsername(user)
+	have := normalizeUsername(want)
 	userOK := subtle.ConstantTimeCompare([]byte(got), []byte(have)) == 1
 	if !userOK && len(got) >= 6 && strings.HasPrefix(have, got) {
 		// The generated name is copied off a terminal; a dropped last character
 		// should not lock the operator out when the password is right.
+		userOK = true
+	}
+	if !userOK && len(have) >= 6 && strings.HasPrefix(got, have) {
+		// Mobile keyboards and password managers like to append a character or
+		// a saved suffix. A typed name that extends the stored one is the same
+		// operator, not an attacker.
 		userOK = true
 	}
 	if !userOK {
@@ -254,22 +260,35 @@ func randomPassword(n int) string {
 	return string(out)
 }
 
-// usernameAlphabet avoids characters that read badly aloud (0/O, 1/l/I) since
-// the generated name is copied off the terminal once.
-const usernameAlphabet = "abcdefghijkmnopqrstuvwxyz23456789"
+// usernameFirst and usernameLast are the name pools the generated dashboard
+// login is drawn from: FirstLast, e.g. "CorvusVance". A fresh install never
+// ships a guessable default like "admin", and a two-word name is easy to read
+// off the terminal and type on a phone.
+var usernameFirst = []string{
+	"Njalla", "Kaelen", "Darius", "Ronan", "Zane", "Caspian", "Malik", "Soren",
+	"Orion", "Evander", "Lucian", "Damian", "Julian", "Torin", "Cassian", "Leander",
+	"Aiden", "Silas", "Tarek", "Victor", "Felix", "Axel", "Ezra", "Rowan", "Kellan",
+	"Cyrus", "Leon", "Nico", "Milo", "Bodhi", "Kai", "Jaxon", "Finn", "Corbin",
+	"Valen", "Roderick", "Corvus", "Vesper", "Theron", "Gideon",
+}
 
-// randomUsername mints the dashboard login name. A fresh install never ships a
-// guessable default like "admin".
-func randomUsername(n int) string {
-	buf := make([]byte, n)
+var usernameLast = []string{
+	"Raslan", "Vance", "Drake", "Frost", "Vex", "Thorne", "Cross", "Sterling",
+	"Vane", "Blackwood", "Ward", "Huxley", "Rhodes", "Sinclair", "Mercer", "Wolfe",
+	"Fox", "Hawthorne", "Knight", "Stark", "Winter", "Graves", "Ashford", "Kovacs",
+	"Vaughn", "Steele", "Holt", "Locke", "Bane", "Ryder", "Lennox", "Strand",
+	"Kallisto", "Solari", "Deveraux", "Raven", "Crosswood", "Valtieri",
+}
+
+// randomUsername mints the dashboard login name from the name pools.
+func randomUsername(_ int) string {
+	buf := make([]byte, 2)
 	if _, err := rand.Read(buf); err != nil {
-		return fmt.Sprintf("ravager%d", time.Now().UnixNano())
+		return fmt.Sprintf("Ravager%d", time.Now().UnixNano()%100000)
 	}
-	out := make([]byte, n)
-	for i, b := range buf {
-		out[i] = usernameAlphabet[int(b)%len(usernameAlphabet)]
-	}
-	return string(out)
+	first := usernameFirst[int(buf[0])%len(usernameFirst)]
+	last := usernameLast[int(buf[1])%len(usernameLast)]
+	return first + last
 }
 
 func randomHex(n int) string {
@@ -361,8 +380,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.setSession(w, r, req.User)
-	writeJSON(w, map[string]any{"ok": true, "user": req.User})
+	// Store the canonical name on the session and hand it back, so the browser
+	// remembers what the server actually expects rather than the spelling the
+	// operator typed (phone keyboards capitalise the first letter).
+	canonical := s.AdminName()
+	s.setSession(w, r, canonical)
+	writeJSON(w, map[string]any{"ok": true, "user": canonical})
 }
 
 // startChallenge sends a six digit code and remembers it against a random
@@ -422,8 +445,9 @@ func (s *Server) handleLoginTwoFactor(w http.ResponseWriter, r *http.Request) {
 	s.challengeCode, s.challengeExp = "", time.Time{}
 	s.tfaMu.Unlock()
 
-	s.setSession(w, r, c.user)
-	writeJSON(w, map[string]any{"ok": true, "user": c.user})
+	canonical := s.AdminName()
+	s.setSession(w, r, canonical)
+	writeJSON(w, map[string]any{"ok": true, "user": canonical})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

@@ -154,3 +154,36 @@ func TestSafeNext(t *testing.T) {
 		}
 	}
 }
+
+// TestChangeUsernameKeepsOperatorSignedIn checks the Settings > Account flow:
+// the new name is stored folded, the old one stops working, the new one logs
+// in, and the response re-issues a session for the browser that made the change.
+func TestChangeUsernameKeepsOperatorSignedIn(t *testing.T) {
+	t.Chdir(t.TempDir())
+	s := newTestServer(t)
+	pass := s.ensureAuth()
+	s.settings.SessionSecret = strings.Repeat("ab", 32)
+	s.mux = http.NewServeMux()
+	s.mux.HandleFunc("POST /api/settings", s.handleSettingsPost)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/settings", strings.NewReader(`{"admin_user":"  NightOwl "}`))
+	req.Header.Set("Content-Type", "application/json")
+	s.handleSettingsPost(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("settings post = %d: %s", rec.Code, rec.Body.String())
+	}
+	if s.settings.AdminUser != "nightowl" {
+		t.Fatalf("admin user = %q, want folded nightowl", s.settings.AdminUser)
+	}
+	if !s.checkPassword("NightOwl", pass) {
+		t.Fatal("new username does not log in")
+	}
+	if s.checkPassword("root", pass) {
+		t.Fatal("old username still logs in")
+	}
+	cookie := rec.Header().Get("Set-Cookie")
+	if !strings.Contains(cookie, "ravager_session=") {
+		t.Fatalf("no session re-issued after username change: %q", cookie)
+	}
+}

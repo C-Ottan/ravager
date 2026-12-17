@@ -3,6 +3,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -149,6 +150,9 @@ type Snapshot struct {
 	PassRate   float64 `json:"pass_rate"`
 	ErrorRate  float64 `json:"error_rate"`
 	Health     string  `json:"health"`
+	// HealthReason says why the verdict is what it is, so "Degraded" is never a
+	// dead end for the operator.
+	HealthReason string `json:"health_reason"`
 }
 
 // Snapshot reads every counter once and derives the two rates and the health
@@ -184,15 +188,33 @@ func (t *Telemetry) Snapshot() Snapshot {
 		s.PassRate = float64(passed) / float64(reqs) * 100
 		s.ErrorRate = float64(errs) / float64(reqs) * 100
 	}
+	lures := t.LureHits.Load()
 	switch {
 	case reqs == 0:
 		s.Health = "idle"
+		s.HealthReason = "no traffic yet"
 	case s.ErrorRate > 5:
 		s.Health = "degraded"
-	case passed == 0 && spoofed > 0:
+		s.HealthReason = fmt.Sprintf("%.1f%% of requests failed upstream (%d of %d)", s.ErrorRate, errs, reqs)
+	case passed == 0 && spoofed > 0 && lures > 0:
+		// Links were opened but not one arrival cleared the gate: the lure is
+		// dead or the clearance cookie is not sticking.
 		s.Health = "degraded"
+		s.HealthReason = fmt.Sprintf("%d lure click%s, none passed the gate", lures, pluralS(lures))
+	case passed == 0 && spoofed > 0:
+		// Only scanners and bots so far: the gate is doing its job.
+		s.Health = "healthy"
+		s.HealthReason = "no lure clicks yet, decoys served to non-lure traffic"
 	default:
 		s.Health = "healthy"
+		s.HealthReason = fmt.Sprintf("%d of %d requests passed the gate", passed, reqs)
 	}
 	return s
+}
+
+func pluralS(n int64) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }

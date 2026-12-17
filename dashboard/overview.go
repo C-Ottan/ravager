@@ -58,8 +58,9 @@ type point struct {
 // and goroutines. It is not a VPS dashboard.
 type systemInfo struct {
 	// Application health.
-	Health     string  `json:"health"`
-	Requests   int64   `json:"requests"`
+	Health       string `json:"health"`
+	HealthReason string `json:"health_reason"`
+	Requests     int64  `json:"requests"`
 	Authorized int64   `json:"authorized"`
 	Spoofed    int64   `json:"spoofed"`
 	LureHits   int64   `json:"lure_hits"`
@@ -106,8 +107,9 @@ func readSystem() systemInfo {
 	mb := func(b uint64) float64 { return float64(b) / (1 << 20) }
 	t := proxy.Stats.Snapshot()
 	return systemInfo{
-		Health:     t.Health,
-		Requests:   t.Requests,
+		Health:       t.Health,
+		HealthReason: t.HealthReason,
+		Requests:     t.Requests,
 		Authorized: t.Authorized,
 		Spoofed:    t.Spoofed,
 		LureHits:   t.LureHits,

@@ -2161,7 +2161,17 @@ async function loadBotguard() {
   DB.loaded.botguard = true;
   return DB.botguard;
 }
-async function loadSettings() { DB.settings = (await api("/api/settings")) || {}; DB.loaded.settings = true; return DB.settings; }
+async function loadSettings() {
+  DB.settings = (await api("/api/settings")) || {};
+  DB.loaded.settings = true;
+  // The header greeting is painted from DB.settings, so it must be repainted
+  // once the settings actually arrive. Without this a reload shows the
+  // "admin" fallback until the operator navigates away and back.
+  const title = $("headerPageTitle");
+  if (title && DB.page === "dashboard") title.textContent = greetingFor(DB.page);
+  if (typeof mountOperator === "function") mountOperator();
+  return DB.settings;
+}
 
 function signature() {
   const o = DB.overview;
@@ -2568,7 +2578,7 @@ RENDERERS.dashboard = async () => {
             '<svg class="w-5 h-5 text-[#10b981]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"/></svg>' +
             '<h2 class="text-[16px] font-bold text-white">Application Health</h2>' +
           "</div>" +
-          '<span data-live="health">' + badge(healthText, healthTone) + "</span>" +
+          '<span data-live="health" title="' + esc(sy.health_reason || "") + '">' + badge(healthText, healthTone) + "</span>" +
         "</div>" +
         '<div class="text-[11.5px] text-[#9ca3af] mb-2" data-live="subline">' + esc(sy.hostname || "local machine") + " · " + n(sy.rate) + " req/min · up " + uptimeOf(o.uptime) + "</div>" +
         '<div class="mt-1 grid grid-cols-2 gap-x-5">' +
@@ -3751,7 +3761,7 @@ RENDERERS.sessions = async () => {
             return '<tr class="eg-row">' +
               '<td class="py-2.5 pl-4 pr-1"><input type="checkbox" data-pick="' + esc(v.id) + '"' + (SESS.picked.has(v.id) ? " checked" : "") + ' class="accent-[#ef233c] cursor-pointer"></td>' +
               '<td class="py-2.5 px-2 font-medium text-gray-100"><span class="flex items-center gap-2">' + brandIcon(brand, 13) + esc(v.phishlet || "—") + (ok ? "" : " " + badge("no creds", "err")) + "</span></td>" +
-              '<td class="py-2.5 px-2 font-mono-code text-[11.5px] text-gray-200" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(v.username || v.id) + '">' + esc(v.username || v.id) + "</td>" +
+              '<td class="py-2.5 px-2 font-mono-code text-[11.5px] text-gray-200" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(v.username || ("anonymous " + v.id)) + '">' + esc(v.username || "Anonymous visitor") + (!v.username && (v.tokens || []).length ? " " + badge("cookies only", "info") : "") + "</td>" +
               '<td class="py-2.5 px-2 font-mono-code text-[11.5px] text-gray-300 whitespace-nowrap">' + flagOf(v.country_code) + " " + esc(ipOnly(v.ip) || "—") + "</td>" +
               '<td class="py-2.5 px-2 text-[12px] text-gray-200 whitespace-nowrap">' + esc(loc) + "</td>" +
               '<td class="py-2.5 px-2 text-[11.5px] text-[#9ca3af]" style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(v.isp || "") + '">' + esc(v.isp || "—") + "</td>" +
@@ -4152,9 +4162,15 @@ RENDERERS.settings = async () => {
         "</div>" +
       "</div>" +
       '<div class="eg-panel p-5">' +
-        eyebrow("Password change", "Change your password") +
+        eyebrow("Username", "Change your login name") +
         '<div class="space-y-3">' +
           field("setUser", "Username", s.admin_user || "admin", "text", "admin") +
+        "</div>" +
+        '<div class="pt-4"><button type="button" id="saveUser" class="h-[38px] px-5 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-bold uppercase tracking-[0.08em] shadow-[0_0_18px_rgba(239,35,60,0.3)]">Save username</button></div>' +
+      "</div>" +
+      '<div class="eg-panel p-5 lg:col-span-2">' +
+        eyebrow("Password change", "Change your password") +
+        '<div class="space-y-3">' +
           field("setPass", "New password", "", "password", "Enter your new password") +
           field("setPass2", "Confirm password", "", "password", "Repeat it") +
         "</div>" +
@@ -4209,7 +4225,10 @@ RENDERERS.after.settings = () => {
   const saveAll = async (extra) => {
     const body = Object.assign({}, extra);
     const u = $("setUser"), p = $("setPass"), p2 = $("setPass2"), t = $("setToken"), c = $("setChat");
-    if (u) body.admin_user = u.value.trim();
+    // Only send the user name when the caller asked to change it, so saving
+    // the Telegram tab cannot accidentally rewrite the login name.
+    if (u && extra && extra.__user) body.admin_user = u.value.trim();
+    if (extra) delete extra.__user;
     if (t) body.telegram_token = t.value.trim();
     if (c) body.telegram_chat = c.value.trim();
     if (p && p.value) {
@@ -4225,6 +4244,11 @@ RENDERERS.after.settings = () => {
     await renderCurrentView();
   };
 
+  $("saveUser") && $("saveUser").addEventListener("click", () => {
+    const u = $("setUser");
+    if (!u || !u.value.trim()) return toast("Enter a username", "err");
+    saveAll({ __user: true }).catch((err) => toast(err.message, "err"));
+  });
   $("saveProfile") && $("saveProfile").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("saveAlerts") && $("saveAlerts").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("testAlert") && $("testAlert").addEventListener("click", async () => {
@@ -4601,6 +4625,8 @@ function patchKpis() {
   const text = health === "healthy" ? "Healthy" : health === "degraded" ? "Degraded" : "Idle";
   const pill = document.querySelector('[data-live="health"]');
   if (pill && pill.textContent.trim() !== text) pill.innerHTML = badge(text, tone);
+  if (pill) pill.title = sy.health_reason || "";
+  live("health_reason", sy.health_reason || "");
 
   const visits = Number(s.visits || 0);
   const captured = Number(s.victims || 0);

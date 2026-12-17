@@ -182,6 +182,15 @@
   try { remembered = window.localStorage.getItem("ravager.user") || ""; } catch (_) {}
   if (remembered) { userInput.value = remembered; }
 
+  // A stale remembered name (the operator renamed the account, or a phone
+  // keyboard autofilled an old one) is the usual cause of "wrong user name or
+  // password" on a phone. When a sign-in fails, drop the prefill so the next
+  // attempt starts from an empty field instead of repeating the same name.
+  function forgetUser() {
+    remembered = "";
+    try { window.localStorage.removeItem("ravager.user"); } catch (_) {}
+  }
+
   function showStep(el) {
     [credsStep, codeStep].forEach(function (s) { s.setAttribute("data-active", "0"); });
     el.setAttribute("data-active", "1");
@@ -243,7 +252,9 @@
     if (!user || !pass) { fail("Enter a user name and password."); return; }
     busy(signInBtn, signInLabel, "Signing in\u2026");
     postJSON("/api/login", { user: user, pass: pass }).then(function (data) {
-      try { window.localStorage.setItem("ravager.user", user); } catch (_) {}
+      var canonical = (data && data.user) || user;
+      remembered = canonical;
+      try { window.localStorage.setItem("ravager.user", canonical); } catch (_) {}
       if (data && data.two_factor) {
         challenge = data.challenge || "";
         idle(signInBtn, signInLabel, "Sign in");
@@ -260,7 +271,13 @@
       passInput.value = "";
       passInput.setAttribute("data-tone", "bad");
       fail(err.message || "Sign in failed.");
-      passInput.focus();
+      if (remembered) {
+        forgetUser();
+        userInput.value = "";
+        userInput.focus();
+      } else {
+        passInput.focus();
+      }
     });
   });
 
