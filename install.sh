@@ -344,7 +344,7 @@ else
   [ -n "$FIRST_PHISHLET" ] || die "no phishlets found in $PREFIX/phishlets"
   # The wizard prints the dashboard URL before the certificate exists, so tell
   # it the address the service will actually serve on.
-  ( cd "$PREFIX" && as_service env HOME="$PREFIX" "$BIN" -setup \
+  ( cd "$PREFIX" && as_service env HOME="$PREFIX" RAVAGER_NO_BANNER=1 "$BIN" -setup \
       -phishlet "$FIRST_PHISHLET" -dash-addr "$DASH_ADDR" -dash-url "https://<domain>$DASH_ADDR" \
       -setup-mode "$MODE" -cred-file "$CRED_FILE" )
 fi

@@ -40,9 +40,9 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 	}
 	ask := func(label, def string) string {
 		if def != "" {
-			fmt.Fprintf(out, "\n  %s\n  %s: ", t.paint(ansiWhite+ansiBold, label), t.paint(ansiGray, "["+def+"]"))
+			fmt.Fprintf(out, "\n  %s %s: ", t.paint(ansiWhite+ansiBold, label), t.paint(ansiGray, "["+def+"]"))
 		} else {
-			fmt.Fprintf(out, "\n  %s\n  %s: ", t.paint(ansiWhite+ansiBold, label), t.paint(ansiGray, ":"))
+			fmt.Fprintf(out, "\n  %s: ", t.paint(ansiWhite+ansiBold, label))
 		}
 		v := line()
 		if v == "" {
@@ -66,7 +66,6 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 	}
 
 	fmt.Fprint(out, "\n")
-	PrintHeader(out, "")
 	t.printf("  %s\n", t.paint(ansiBlood+ansiBold, "── OPERATION SETUP ─────────────────────────────────────────"))
 	t.printf("  %s\n", t.paint(ansiGray, "Four questions, then it is live. Press Enter to accept a default."))
 	t.sleep(250 * time.Millisecond)
