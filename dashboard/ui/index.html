@@ -3769,8 +3769,7 @@ function openLureBatchDialog() {
       await renderCurrentView();
       const urls = (rows || []).map((r) => r.url).filter(Boolean);
       if (!urls.length) { toast("No links created — check the phishlet domain", "err"); return; }
-      const csv = "url
-" + urls.join("\n");
+      const csv = "url\n" + urls.join("\n");
       const ok = dialog({
         title: urls.length + " lures ready",
         sub: "Each link has its own path. One CSV row per link.",
