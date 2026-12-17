@@ -664,3 +664,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auth(s.mux).ServeHTTP(w, r)
 }
+
+// DashboardHost is the hostname the panel is served on when it differs from
+// the phish domain. Empty means the panel is only on its own listener.
+func (s *Server) DashboardHost() string {
+	return strings.ToLower(strings.TrimSpace(s.settings.DashboardDomain))
+}

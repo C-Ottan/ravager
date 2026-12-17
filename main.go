@@ -117,6 +117,33 @@ func main() {
 
 	dash := dashboard.NewServer(store, mgr, lures)
 
+	// The panel can live on its own hostname (already pointed at this box).
+	// When it does, it is served on :443 by Host, so https://panel.example.com
+	// works with no port. Phish hosts still go to the proxy.
+	dashHost := dash.DashboardHost()
+	if dashHost != "" {
+		for _, d := range mgr.Set().Domains() {
+			if strings.EqualFold(d, dashHost) {
+				dashHost = ""
+				break
+			}
+		}
+	}
+	rootHandler := http.Handler(mgr)
+	if dashHost != "" {
+		rootHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			host := r.Host
+			if h, _, err := net.SplitHostPort(host); err == nil {
+				host = h
+			}
+			if strings.EqualFold(host, dashHost) {
+				dash.ServeHTTP(w, r)
+				return
+			}
+			mgr.ServeHTTP(w, r)
+		})
+	}
+
 	if *resetPass {
 		pw, err := dash.ResetPassword()
 		if err != nil {
@@ -276,7 +303,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:    *proxyAddr,
-		Handler: mgr,
+		Handler: rootHandler,
 	}
 	if useTLS {
 		// Certbot rewrites each pair in place on renewal, so every certificate is

@@ -311,6 +311,7 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 	if dashDomain != domain {
 		kv("Panel host", dashDomain)
 	}
+	kv("Panel :8443", strings.TrimSuffix(dashURL, "/")+":8443  (fallback)")
 	kv("By IP", "https://<server-ip>:8443  (cert warning)")
 	kv("Username", s.settings.AdminUser)
 	if s.generatedPass != "" {

@@ -345,7 +345,7 @@ else
   # The wizard prints the dashboard URL before the certificate exists, so tell
   # it the address the service will actually serve on.
   ( cd "$PREFIX" && as_service env HOME="$PREFIX" RAVAGER_NO_BANNER=1 "$BIN" -setup \
-      -phishlet "$FIRST_PHISHLET" -dash-addr "$DASH_ADDR" -dash-url "https://<domain>$DASH_ADDR" \
+      -phishlet "$FIRST_PHISHLET" -dash-addr "$DASH_ADDR" -dash-url "https://<domain>" \
       -setup-mode "$MODE" -cred-file "$CRED_FILE" )
 fi
 
@@ -563,7 +563,7 @@ TG_CHAT=$(sed -n 's/.*"telegram_chat": *"\([^"]*\)".*/\1/p' "$PREFIX/settings.js
 if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ] && have curl; then
   PANEL_HOST="${DASH_DOMAIN:-$DOMAIN}"
   if [ "$TLS_OK" -eq 1 ]; then
-    DASH_LINE="https://$PANEL_HOST:8443   (your domain)"
+    DASH_LINE="https://$PANEL_HOST   (your domain)"
     IP_LINE="https://$IP:8443   (cert warning - works too)"
     TLS_LINE="active"
   else
@@ -591,7 +591,8 @@ if [ "$TTY" -eq 1 ]; then
   kv() { printf '  %s%-11s%s %s%s%s\n' "$C_GRAY" "$1" "$C_RESET" "$C_WHITE" "$2" "$C_RESET"; sleep 0.09; }
   PANEL_HOST="${DASH_DOMAIN:-$DOMAIN}"
   if [ "$TLS_OK" -eq 1 ]; then
-  kv "Dashboard" "https://$PANEL_HOST:8443   (your domain)"
+  kv "Dashboard" "https://$PANEL_HOST   (your domain)"
+  kv "Fallback"  "https://$PANEL_HOST:8443"
   kv "By IP"     "https://$IP:8443   (cert warning - works too)"
   else
   kv "Dashboard" "http://$PANEL_HOST:8443   (no TLS yet)"
@@ -630,7 +631,8 @@ else
   say "RAVAGER is up"
   PANEL_HOST="${DASH_DOMAIN:-$DOMAIN}"
   if [ "$TLS_OK" -eq 1 ]; then
-  info "Dashboard   https://$PANEL_HOST:8443   (your domain)"
+  info "Dashboard   https://$PANEL_HOST   (your domain)"
+  info "Fallback    https://$PANEL_HOST:8443"
   info "By IP       https://$IP:8443   (cert warning - works too)"
   else
   info "Dashboard   http://$PANEL_HOST:8443   (no TLS yet)"
