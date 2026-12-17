@@ -4,6 +4,7 @@ package dashboard
 import (
 	"bufio"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/url"
@@ -123,9 +124,33 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 		t.printf("\n  %s\n", t.paint(ansiYellow, "That is not a domain. Use something like secure-login.example.com"))
 	}
 	defDomain = domain
+
+	// ── 1b. dashboard domain ──
+	// The phish domain is what victims see. The panel can live on a different
+	// name that is already pointed at this box; blank keeps them the same.
+	dashDomain := strings.TrimSpace(s.settings.DashboardDomain)
+	if dashDomain == "" {
+		dashDomain = domain
+	}
+	for {
+		v := strings.ToLower(strings.TrimSpace(ask("Dashboard domain (the name you reach the panel on, blank = "+domain+"):", dashDomain)))
+		v = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(v, "https://"), "http://"), "/")
+		if i := strings.IndexByte(v, '/'); i >= 0 {
+			v = v[:i]
+		}
+		if v == "" {
+			v = domain
+		}
+		if setupDomainRE.MatchString(v) {
+			dashDomain = v
+			break
+		}
+		t.printf("\n  %s\n", t.paint(ansiYellow, "That is not a domain. Use something like panel.example.com"))
+	}
+	s.settings.DashboardDomain = dashDomain
 	// An installer may pass a template URL before the domain is known.
 	if strings.Contains(dashURL, "<domain>") {
-		dashURL = strings.ReplaceAll(dashURL, "<domain>", domain)
+		dashURL = strings.ReplaceAll(dashURL, "<domain>", dashDomain)
 	}
 
 	// ── 2. landing page ──
@@ -283,6 +308,10 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 		t.sleep(90 * time.Millisecond)
 	}
 	kv("Dashboard", dashURL)
+	if dashDomain != domain {
+		kv("Panel host", dashDomain)
+	}
+	kv("By IP", "https://<server-ip>:8443  (cert warning)")
 	kv("Username", s.settings.AdminUser)
 	if s.generatedPass != "" {
 		t.printf("  %s %s\n", t.paint(ansiGray, fmt.Sprintf("%-11s", "Password")), t.paint(ansiYellow+ansiBold, s.generatedPass))
@@ -382,6 +411,35 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 		}
 	}
 	t.printf("\n  %s\n\n", t.paint(ansiGreen, "Everything above is live in the dashboard already."))
+
+	// The operator should not have to hunt the terminal for the password later.
+	// Send the finished details to the same Telegram chat that just received the
+	// test message.
+	if token != "" && chat != "" {
+		tg := proxy.NewTelegramClient(token, chat)
+		var b strings.Builder
+		b.WriteString("<b>RAVAGER — SETUP COMPLETE</b>\n\n")
+		b.WriteString("<b>Dashboard</b>  " + html.EscapeString(dashURL) + "\n")
+		if dashDomain != domain {
+			b.WriteString("<b>Panel host</b>  " + html.EscapeString(dashDomain) + "\n")
+		}
+		b.WriteString("<b>Username</b>  " + html.EscapeString(s.settings.AdminUser) + "\n")
+		if s.generatedPass != "" {
+			b.WriteString("<b>Password</b>  <code>" + html.EscapeString(s.generatedPass) + "</code>\n")
+		} else {
+			b.WriteString("<b>Password</b>  unchanged\n")
+		}
+		b.WriteString("<b>Two-factor</b>  " + onOff(twoFactor) + "\n")
+		b.WriteString("<b>Phishlet</b>  " + html.EscapeString(phishletName) + "\n")
+		b.WriteString("<b>Phish domain</b>  " + html.EscapeString(domain) + "\n")
+		b.WriteString("<b>Lures</b>  " + fmt.Sprintf("%d", len(made)) + "\n")
+		if rep.TLS {
+			b.WriteString("<b>TLS</b>  active (" + html.EscapeString(orDash(rep.Issuer, "issued")) + ")\n")
+		} else {
+			b.WriteString("<b>TLS</b>  pending\n")
+		}
+		_ = tg.SendText(b.String())
+	}
 
 	log.Printf("[RAVAGER] setup complete: domain=%s phishlet=%s lures=%d two_factor=%v", domain, phishletName, len(made), twoFactor)
 	return nil

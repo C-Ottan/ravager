@@ -61,6 +61,9 @@ type Settings struct {
 	// SetupComplete marks a finished first run, so the wizard is not offered
 	// again after the operator has changed something it wrote.
 	SetupComplete bool `json:"setup_complete"`
+	// DashboardDomain is the name the panel is reached on when it differs from
+	// the phish domain. Empty means the panel uses the phish domain.
+	DashboardDomain string `json:"dashboard_domain"`
 }
 
 func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStore) *Server {

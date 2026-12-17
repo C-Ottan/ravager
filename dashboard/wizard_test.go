@@ -86,6 +86,7 @@ func TestWizardEnrolsTwoFactor(t *testing.T) {
 	in := &scriptedInput{steps: []func() string{
 		func() string { return "2" },                              // mode: VPS
 		func() string { return "wizard-test.example" },            // domain
+		func() string { return "" },                               // dashboard domain: same
 		func() string { return "" },                               // landing: default
 		func() string { return "123456:bot-token" },               // telegram token
 		func() string { return "42" },                             // chat id
@@ -157,6 +158,7 @@ func TestWizardRejectsWrongTwoFactorCode(t *testing.T) {
 		func() string { return "2" },
 		func() string { return "wizard-test.example" },
 		func() string { return "" },
+		func() string { return "" },
 		func() string { return "123456:bot-token" },
 		func() string { return "42" },
 		func() string { return "y" },
@@ -190,6 +192,7 @@ func TestWizardSurvivesTelegramRejection(t *testing.T) {
 	in := &scriptedInput{steps: []func() string{
 		func() string { return "2" },
 		func() string { return "wizard-test.example" },
+		func() string { return "" },
 		func() string { return "" },
 		func() string { return "999:bad-token" },
 		func() string { return "42" },
