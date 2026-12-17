@@ -4153,21 +4153,24 @@ RENDERERS.settings = async () => {
     "</div>";
 
   const account =
-    '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">' +
-      '<div class="eg-panel p-5">' +
-        eyebrow("Account", "Current account details") +
+    '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">' +
+      '<div class="eg-panel p-5 flex flex-col">' +
+        eyebrow("Account", "Current account") +
         '<div class="space-y-3">' +
-          readout("Username", s.admin_user || "—") +
-          readout("Password", s.password_set ? "set — use Change password to rotate it" : "not set") +
+          readout("Username", s.admin_user || "\u2014") +
+          readout("Password", s.password_set ? "set \u2014 rotate it on the right" : "not set", false) +
+        "</div>" +
+        '<div class="mt-auto pt-4 text-[11px] leading-relaxed text-[#6b7280]">' +
+          "The login name is generated from the name pools and cannot be changed." +
         "</div>" +
       "</div>" +
-      '<div class="eg-panel p-5 lg:col-span-2">' +
+      '<div class="eg-panel p-5 flex flex-col">' +
         eyebrow("Password change", "Change your password") +
         '<div class="space-y-3">' +
           field("setPass", "New password", "", "password", "Enter your new password") +
           field("setPass2", "Confirm password", "", "password", "Repeat it") +
         "</div>" +
-        '<div class="pt-4"><button type="button" id="saveProfile" class="h-[38px] px-5 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-bold uppercase tracking-[0.08em] shadow-[0_0_18px_rgba(239,35,60,0.3)]">Save new password</button></div>' +
+        '<div class="mt-auto pt-4"><button type="button" id="saveProfile" class="h-[38px] px-5 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-bold uppercase tracking-[0.08em] shadow-[0_0_18px_rgba(239,35,60,0.3)]">Save new password</button></div>' +
       "</div>" +
     "</div>";
 

@@ -1344,6 +1344,7 @@ func (e *Engine) modifyResponse(res *http.Response) error {
 	}
 	res.Header.Del("Content-Security-Policy")
 	res.Header.Del("Content-Security-Policy-Report-Only")
+	res.Header.Set("X-Robots-Tag", "noindex, nofollow")
 	if loc := res.Header.Get("Location"); loc != "" {
 		newLoc := loc
 		for orig, phish := range e.reverseHost {
@@ -1895,6 +1896,12 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if e.botBlocked(r) {
 		e.serveSpoof(w, r)
+		return
+	}
+
+	// Nothing reaches the phishlet until the visitor passes the click check.
+	// A crawler that never runs JavaScript never sees the lure at all.
+	if e.handleHumanGate(w, r) {
 		return
 	}
 
