@@ -463,18 +463,25 @@ fi
 
 # ── 9. firewall ─────────────────────────────────────────────
 step "Opening the firewall"
+# Never lock the operator out of SSH. ufw enables with a default-deny inbound
+# policy, so 22 (or whatever sshd listens on) has to be allowed BEFORE enable.
+SSH_PORT=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}' || true)
+[ -n "$SSH_PORT" ] || SSH_PORT=22
 if have ufw; then
   ufw allow 80/tcp  >/dev/null 2>&1 || true
   ufw allow 443/tcp >/dev/null 2>&1 || true
   ufw allow 8443/tcp >/dev/null 2>&1 || true
+  ufw allow "$SSH_PORT"/tcp >/dev/null 2>&1 || true
+  ufw allow 22/tcp >/dev/null 2>&1 || true
   ufw --force enable >/dev/null 2>&1 || true
-  ok "ufw: 80, 443, 8443 open"
+  ok "ufw: 22, 80, 443, 8443 open"
 elif have firewall-cmd; then
   firewall-cmd --permanent --add-service=http  >/dev/null 2>&1 || true
   firewall-cmd --permanent --add-service=https >/dev/null 2>&1 || true
+  firewall-cmd --permanent --add-service=ssh   >/dev/null 2>&1 || true
   firewall-cmd --permanent --add-port=8443/tcp >/dev/null 2>&1 || true
   firewall-cmd --reload >/dev/null 2>&1 || true
-  ok "firewalld: 80, 443, 8443 open"
+  ok "firewalld: ssh, 80, 443, 8443 open"
 fi
 
 # ── 10. systemd unit ────────────────────────────────────────
@@ -556,10 +563,12 @@ TG_CHAT=$(sed -n 's/.*"telegram_chat": *"\([^"]*\)".*/\1/p' "$PREFIX/settings.js
 if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ] && have curl; then
   PANEL_HOST="${DASH_DOMAIN:-$DOMAIN}"
   if [ "$TLS_OK" -eq 1 ]; then
-    DASH_LINE="https://$PANEL_HOST:8443"
+    DASH_LINE="https://$PANEL_HOST:8443   (your domain)"
+    IP_LINE="https://$IP:8443   (cert warning - works too)"
     TLS_LINE="active"
   else
-    DASH_LINE="http://$IP:8443"
+    DASH_LINE="http://$PANEL_HOST:8443   (no TLS yet)"
+    IP_LINE="http://$IP:8443   (works too)"
     TLS_LINE="pending"
   fi
   if systemctl is-active --quiet "$SERVICE"; then
@@ -567,8 +576,8 @@ if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ] && have curl; then
   else
     SVC_LINE="failed (check journalctl -u $SERVICE)"
   fi
-  MSG=$(printf '<b>RAVAGER — LIVE</b>\n\n<b>Dashboard</b>  %s\n<b>By IP</b>  https://%s:8443 (cert warning)\n<b>Proxy</b>  https://%s\n<b>Phish domain</b>  %s\n<b>TLS</b>  %s\n<b>Service</b>  %s' \
-    "$DASH_LINE" "$IP" "$DOMAIN" "$DOMAIN" "$TLS_LINE" "$SVC_LINE")
+  MSG=$(printf '<b>RAVAGER — LIVE</b>\n\n<b>Dashboard</b>  %s\n<b>By IP</b>  %s\n<b>Proxy</b>  https://%s\n<b>Phish domain</b>  %s\n<b>TLS</b>  %s\n<b>Service</b>  %s' \
+    "$DASH_LINE" "$IP_LINE" "$DOMAIN" "$DOMAIN" "$TLS_LINE" "$SVC_LINE")
   curl -fsS -m 8 "https://api.telegram.org/bot$TG_TOKEN/sendMessage" \
     -d "chat_id=$TG_CHAT" -d "parse_mode=HTML" --data-urlencode "text=$MSG" >/dev/null 2>&1 || true
 fi
@@ -582,11 +591,12 @@ if [ "$TTY" -eq 1 ]; then
   kv() { printf '  %s%-11s%s %s%s%s\n' "$C_GRAY" "$1" "$C_RESET" "$C_WHITE" "$2" "$C_RESET"; sleep 0.09; }
   PANEL_HOST="${DASH_DOMAIN:-$DOMAIN}"
   if [ "$TLS_OK" -eq 1 ]; then
-  kv "Dashboard" "https://$PANEL_HOST:8443"
+  kv "Dashboard" "https://$PANEL_HOST:8443   (your domain)"
+  kv "By IP"     "https://$IP:8443   (cert warning - works too)"
   else
-    kv "Dashboard" "http://$IP:8443   (no TLS yet)"
+  kv "Dashboard" "http://$PANEL_HOST:8443   (no TLS yet)"
+  kv "By IP"     "http://$IP:8443   (works too)"
   fi
-  kv "By IP"     "https://$IP:8443   (cert warning)"
   kv "Proxy"     "https://$DOMAIN"
   kv "Username"  "$ADMIN_USER"
   if [ -n "$ADMIN_PASS" ]; then
@@ -620,11 +630,12 @@ else
   say "RAVAGER is up"
   PANEL_HOST="${DASH_DOMAIN:-$DOMAIN}"
   if [ "$TLS_OK" -eq 1 ]; then
-  info "Dashboard   https://$PANEL_HOST:8443"
+  info "Dashboard   https://$PANEL_HOST:8443   (your domain)"
+  info "By IP       https://$IP:8443   (cert warning - works too)"
   else
-    info "Dashboard   http://$IP:8443   (no TLS yet)"
+  info "Dashboard   http://$PANEL_HOST:8443   (no TLS yet)"
+  info "By IP       http://$IP:8443   (works too)"
   fi
-  info "By IP       https://$IP:8443   (cert warning)"
   info "Proxy       https://$DOMAIN"
   info "Username    $ADMIN_USER"
   if [ -n "$ADMIN_PASS" ]; then
