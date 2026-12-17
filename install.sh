@@ -11,6 +11,10 @@
 #
 # Re-running it is safe: the wizard is skipped once settings.json exists unless
 # you pass --force.
+#
+#   sudo ./install.sh --update    refresh the binary and restart (no prompts)
+#   sudo ./install.sh --restart   same as --update
+#   sudo ./install.sh --force     redo the wizard and re-issue the certificate
 
 set -euo pipefail
 
@@ -22,14 +26,16 @@ CERT_DIR=/etc/letsencrypt/live
 DASH_ADDR=":8443"
 FORCE=0
 MODE=""
+UPDATE=0
 
 for arg in "$@"; do
   case "$arg" in
     --force) FORCE=1 ;;
+    --update|--restart) UPDATE=1 ;;
     --local) MODE="local" ;;
     --vps|--production) MODE="vps" ;;
     -h|--help)
-      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
   esac
@@ -117,6 +123,16 @@ banner
 # Ask what kind of box this is. Localhost/lab uses the .test.local domain with a
 # locally trusted certificate; VPS is the production path with a public domain
 # and Let's Encrypt.
+# A re-run on an already configured box is an update: the mode is already
+# recorded on disk, so do not ask again. A .test.local campaign is local mode;
+# anything else is production.
+if [ -z "$MODE" ] && [ -f "$PREFIX/settings.json" ] && grep -q '"setup_complete": *true' "$PREFIX/settings.json" 2>/dev/null; then
+  if grep -q '"domain": *"test\.local"' "$PREFIX/data/campaigns.json" 2>/dev/null; then
+    MODE="local"
+  else
+    MODE="vps"
+  fi
+fi
 if [ -z "$MODE" ]; then
   if [ -t 0 ]; then
     printf '\n  Where is RAVAGER running?\n'
@@ -223,6 +239,52 @@ stop_port() {
   done
   sleep 0.5
 }
+
+# ── fast path: update / restart ─────────────────────────────
+# Re-running on a configured box with --update (or --restart) refreshes the
+# binary, keeps every setting, phishlet and certificate, and restarts the
+# service. No packages, no wizard, no prompts, no certificate request.
+if [ "$UPDATE" -eq 1 ]; then
+  if [ ! -f "$PREFIX/settings.json" ]; then
+    die "no existing install at $PREFIX - run ./install.sh first"
+  fi
+  step "Refreshing the ravager binary"
+  SRC_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+  if [ -f "$SRC_DIR/ravager" ]; then
+    install -m 0755 "$SRC_DIR/ravager" "$BIN"
+  elif [ -f "$SRC_DIR/ravager-linux-amd64" ]; then
+    install -m 0755 "$SRC_DIR/ravager-linux-amd64" "$BIN"
+  elif [ -f "$SRC_DIR/ravager-linux-arm64" ] && [ "$(uname -m)" = "aarch64" ]; then
+    install -m 0755 "$SRC_DIR/ravager-linux-arm64" "$BIN"
+  else
+    die "no prebuilt binary found in $SRC_DIR"
+  fi
+  ok "installed $BIN"
+
+  step "Restarting the service"
+  stop_port 443
+  stop_port 8443
+  systemctl restart "$SERVICE"
+  sleep 2
+  if systemctl is-active --quiet "$SERVICE"; then
+    ok "service is running"
+  else
+    warn "service did not stay up. Last lines:"
+    journalctl -u "$SERVICE" -n 30 --no-pager || true
+  fi
+
+  DOMAIN=$(sed -n 's/.*"domain": *"\([^"]*\)".*/\1/p' "$PREFIX/data/campaigns.json" 2>/dev/null | head -1 || true)
+  ADMIN_USER=$(sed -n 's/.*"admin_user": *"\([^"]*\)".*/\1/p' "$PREFIX/settings.json" 2>/dev/null | head -1 || true)
+  DASH_DOMAIN=$(sed -n 's/.*"dashboard_domain": *"\([^"]*\)".*/\1/p' "$PREFIX/settings.json" 2>/dev/null | head -1 || true)
+  PANEL_HOST="${DASH_DOMAIN:-${DOMAIN:-localhost}}"
+  say "RAVAGER updated and restarted"
+  info "Dashboard   https://$PANEL_HOST"
+  info "Proxy       https://${DOMAIN:-unknown}"
+  info "Username    ${ADMIN_USER:-admin}"
+  info "Logs        tail -f $LOG_DIR/ravager.log"
+  info "Status      systemctl status $SERVICE"
+  exit 0
+fi
 
 # ── 1. base packages ─────────────────────────────────────────
 step "Installing system packages"

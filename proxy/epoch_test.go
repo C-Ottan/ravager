@@ -66,3 +66,35 @@ func TestSameIdentityDoesNotBumpEpoch(t *testing.T) {
 		t.Fatalf("epoch = %d, want 0", v.Epoch)
 	}
 }
+
+// The same account signing in again after its capture was already reported is
+// a fresh capture and must alert again. Regression: the old ReportedEpoch
+// swallowed the second sign-in silently.
+func TestSameIdentitySecondSignInAlertsAgain(t *testing.T) {
+	ds := NewDataStore("", nil)
+	ds.UpsertCredential("v1", "a@example.com", "pw1", nil, "", "", "", "ph")
+	v := ds.victims["v1"]
+	ds.MarkComplete(v)
+	if got := ds.gen["v1"]; got != 1 {
+		t.Fatalf("first capture gen = %d, want 1", got)
+	}
+
+	// A fresh password POST for the same account.
+	ds.UpsertCredential("v1", "a@example.com", "pw2", nil, "", "", "", "ph")
+	if v.Epoch != 1 {
+		t.Fatalf("epoch = %d after re-sign-in, want 1", v.Epoch)
+	}
+	if v.ReportedEpoch != 0 {
+		t.Fatalf("ReportedEpoch = %d after re-sign-in, want 0", v.ReportedEpoch)
+	}
+	ds.MarkComplete(v)
+	if got := ds.gen["v1"]; got != 2 {
+		t.Fatalf("second capture gen = %d, want 2", got)
+	}
+
+	// The username-only POST that precedes the password must not bump again.
+	ds.UpsertCredential("v1", "a@example.com", "", nil, "", "", "", "ph")
+	if v.Epoch != 1 {
+		t.Fatalf("username-only POST bumped epoch to %d", v.Epoch)
+	}
+}

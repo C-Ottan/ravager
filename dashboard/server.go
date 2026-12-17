@@ -627,7 +627,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		s.settings.TelegramChat = *req.TelegramChat
 	}
 	if req.AdminUser != nil && strings.TrimSpace(*req.AdminUser) != "" {
-		s.settings.AdminUser = strings.TrimSpace(*req.AdminUser)
+		s.settings.AdminUser = normalizeUsername(*req.AdminUser)
 	}
 	if req.TwoFactor != nil {
 		s.settings.TwoFactor = *req.TwoFactor
@@ -643,8 +643,21 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A password change rotates the session key, and a user name change moves
+	// the login. Re-issue the cookie for the operator making the change so the
+	// browser they are on stays signed in under the new name.
+	if req.AdminUser != nil || req.AdminPass != nil || req.DashboardPass != nil {
+		s.setSession(w, r, s.AdminName())
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(s.view())
+}
+
+// normalizeUsername trims and lower-cases a dashboard login name. The login
+// check is case-insensitive, so storing it folded keeps the stored value and
+// what the operator types on a phone keyboard in agreement.
+func normalizeUsername(u string) string {
+	return strings.ToLower(strings.TrimSpace(u))
 }
 
 func firstNonEmpty(values ...*string) string {
