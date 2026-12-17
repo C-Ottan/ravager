@@ -553,6 +553,15 @@ fi
 systemctl daemon-reload
 systemctl enable "$SERVICE" >/dev/null 2>&1 || true
 
+# A daily status report goes to Telegram: counters, health, and any error lines
+# from the last 24 hours as an attached file. The binary does the formatting;
+# cron only has to run it once a day.
+if have crontab; then
+  CRON_LINE="17 8 * * * cd $PREFIX && $BIN -daily-report -log-file $LOG_DIR/ravager.log >/dev/null 2>&1"
+  ( crontab -l 2>/dev/null | grep -v 'ravager -daily-report' || true; echo "$CRON_LINE" ) | crontab -
+  ok "daily report scheduled (08:17 UTC)"
+fi
+
 # Stop anything already holding the proxy or dashboard port so the service can
 # bind on the first try instead of failing with "address already in use".
 stop_port 443

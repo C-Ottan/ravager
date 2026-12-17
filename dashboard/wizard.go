@@ -182,7 +182,7 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 			tg := proxy.NewTelegramClient(token, chat)
 			var sendErr error
 			_ = t.spin("sending a test message to Telegram", func() error {
-				sendErr = tg.SendText("<b>RAVAGER</b>\n\nAlerts are wired up. This is a test message from the setup wizard.")
+				sendErr = tg.SendText(proxy.FmtTest())
 				return sendErr
 			})
 			if sendErr != nil {

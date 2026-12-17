@@ -373,7 +373,7 @@ func (s *Server) startChallenge(user string) (string, error) {
 	if tg == nil {
 		return "", fmt.Errorf("telegram not configured")
 	}
-	msg := fmt.Sprintf("<b>RAVAGER</b> sign-in\n\nCode: <b>%s</b>\nExpires in 5 minutes.", code)
+	msg := proxy.FmtTwoFactor(code, 5)
 	if err := tg.SendText(msg); err != nil {
 		return "", err
 	}

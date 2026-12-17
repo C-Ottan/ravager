@@ -116,6 +116,54 @@ type botRecord struct {
 	LastUA    string    `json:"last_ua"`
 	LastIP    string    `json:"last_ip"`
 	Reason    string    `json:"reason"`
+
+	// Paths is the set of distinct request paths this fingerprint has asked
+	// for, capped so a crawler cannot grow the record without bound. A real
+	// visitor walks one lure and a handful of assets; a scanner walks every
+	// path it can guess.
+	Paths []string `json:"paths,omitempty"`
+
+	// Telemetry is the last browser report posted to /__bg, kept so the
+	// dashboard can show what a fingerprint claimed about itself.
+	Webdriver bool   `json:"webdriver,omitempty"`
+	Plugins   int    `json:"plugins,omitempty"`
+	Langs     int    `json:"langs,omitempty"`
+	Screen    string `json:"screen,omitempty"`
+	Timezone  string `json:"timezone,omitempty"`
+	ISP       string `json:"isp,omitempty"`
+	Country   string `json:"country,omitempty"`
+}
+
+// Auto-block thresholds. A fingerprint that is not proven human is blocked
+// once it looks like a crawler: too many hits, too many distinct paths, or a
+// datacenter address. The limits are deliberately generous so a real visitor
+// reloading a page a few times is never caught.
+const (
+	autoHitLimit   = 25
+	autoPathLimit  = 6
+	autoPathsKept  = 24
+)
+
+// datacenterISPs matches the hosting providers scanners usually run from. A
+// residential victim never resolves to one of these.
+var datacenterISPs = []string{
+	"amazon", "aws", "digitalocean", "hetzner", "ovh", "linode", "akamai",
+	"vultr", "google cloud", "microsoft azure", "azure", "oracle", "contabo",
+	"scaleway", "cloudflare", "alibaba", "tencent", "choopa", "leaseweb",
+	"m247", "datacamp", "packet", "equinix", "hostinger", "ionos", "netcup",
+}
+
+func isDatacenterISP(isp string) bool {
+	isp = strings.ToLower(isp)
+	if isp == "" {
+		return false
+	}
+	for _, d := range datacenterISPs {
+		if strings.Contains(isp, d) {
+			return true
+		}
+	}
+	return false
 }
 
 // botStore holds the observed fingerprints and mirrors them to disk so the
@@ -124,9 +172,37 @@ type botStore struct {
 	mu      sync.RWMutex
 	records map[string]*botRecord
 	path    string
+	geoBusy map[string]bool
 }
 
-var botguard = &botStore{records: map[string]*botRecord{}}
+var botguard = &botStore{records: map[string]*botRecord{}, geoBusy: map[string]bool{}}
+
+// geoLookup resolves the ISP for a fingerprint once, in the background, and
+// feeds the result back into the auto-block rules.
+func (s *botStore) geoLookup(fp, ip string) {
+	if fp == "" || ip == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.geoBusy[fp] {
+		s.mu.Unlock()
+		return
+	}
+	if r, ok := s.records[fp]; ok && r.ISP != "" {
+		s.mu.Unlock()
+		return
+	}
+	if s.geoBusy == nil {
+		s.geoBusy = map[string]bool{}
+	}
+	s.geoBusy[fp] = true
+	s.mu.Unlock()
+	g := fetchGeo(ip)
+	s.recordGeo(fp, g.ISP, g.Country)
+	s.mu.Lock()
+	delete(s.geoBusy, fp)
+	s.mu.Unlock()
+}
 
 // BotguardOpen points the store at a state directory and loads the saved
 // blocklist. Called once at startup next to Stats.Open.
@@ -198,6 +274,86 @@ func (s *botStore) observe(fp, ip, ua, reason string, autoBlock bool) {
 		r.Blocked = true
 		r.Auto = true
 	}
+	s.judgeLocked(r)
+	s.saveLocked()
+}
+
+// judgeLocked applies the behavioural auto-block rules to a fingerprint that
+// has not been proven human and is not already blocked. Callers hold s.mu.
+func (s *botStore) judgeLocked(r *botRecord) {
+	if r == nil || r.Human || r.Blocked {
+		return
+	}
+	switch {
+	case r.Hits >= autoHitLimit:
+		r.Blocked, r.Auto, r.Reason = true, true, "high-hit"
+	case len(r.Paths) >= autoPathLimit:
+		r.Blocked, r.Auto, r.Reason = true, true, "many-paths"
+	case r.ISP != "" && isDatacenterISP(r.ISP) && r.Hits >= 3:
+		r.Blocked, r.Auto, r.Reason = true, true, "datacenter"
+	}
+}
+
+// recordPath remembers a distinct request path for a fingerprint and re-runs
+// the behavioural rules. A crawler walks many paths; a visitor walks one lure
+// and a handful of assets.
+func (s *botStore) recordPath(fp, path string) {
+	if fp == "" || path == "" || path == bgPath {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.records[fp]
+	if !ok {
+		return
+	}
+	for _, p := range r.Paths {
+		if p == path {
+			return
+		}
+	}
+	if len(r.Paths) < autoPathsKept {
+		r.Paths = append(r.Paths, path)
+	}
+	s.judgeLocked(r)
+	s.saveLocked()
+}
+
+// recordTelemetry stores the last browser report for a fingerprint.
+func (s *botStore) recordTelemetry(fp string, t bgTelemetry) {
+	if fp == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.records[fp]
+	if !ok {
+		r = &botRecord{Hash: fp, FirstSeen: time.Now()}
+		s.records[fp] = r
+	}
+	r.Webdriver = t.Webdriver
+	r.Plugins = t.Plugins
+	r.Langs = t.Langs
+	r.Screen = t.Screen
+	r.Timezone = t.Timezone
+	s.judgeLocked(r)
+	s.saveLocked()
+}
+
+// recordGeo attaches the resolved ISP and country to a fingerprint so a
+// datacenter address can be auto-blocked.
+func (s *botStore) recordGeo(fp, isp, country string) {
+	if fp == "" || (isp == "" && country == "") {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.records[fp]
+	if !ok {
+		return
+	}
+	r.ISP, r.Country = isp, country
+	s.judgeLocked(r)
 	s.saveLocked()
 }
 
@@ -314,6 +470,10 @@ func (e *Engine) botBlocked(r *http.Request) bool {
 	fp := evintls.FingerprintFor(r.RemoteAddr)
 	ip := clientIP(r)
 	ua := r.UserAgent()
+	if fp != "" {
+		botguard.recordPath(fp, r.URL.Path)
+		go botguard.geoLookup(fp, ip)
+	}
 	if looksLikeBotUA(ua) {
 		botguard.observe(fp, ip, ua, "user-agent", true)
 		return true
@@ -352,6 +512,7 @@ func (e *Engine) handleBotGuard(w http.ResponseWriter, r *http.Request) bool {
 	}
 	fp := evintls.FingerprintFor(r.RemoteAddr)
 	val := "1"
+	botguard.recordTelemetry(fp, t)
 	if telemetryIsBot(t) {
 		val = "0"
 		botguard.observe(fp, clientIP(r), r.UserAgent(), "telemetry", true)

@@ -650,7 +650,7 @@ func (s *Server) handleTwoFactorStart(w http.ResponseWriter, r *http.Request) {
 	s.tfaExpiry = time.Now().Add(5 * time.Minute)
 	s.tfaMu.Unlock()
 
-	msg := fmt.Sprintf("RAVAGER two-factor enrolment\n\nYour code is <b>%s</b>\nIt expires in 5 minutes.", code)
+	msg := proxy.FmtTwoFactorEnrol(code, 5)
 	tg := proxy.NewTelegramClient(s.settings.TelegramToken, s.settings.TelegramChat)
 	if tg == nil {
 		http.Error(w, "telegram not configured", http.StatusBadRequest)
@@ -728,7 +728,7 @@ func (s *Server) handleTelegramTest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "set a bot token and chat id first", http.StatusBadRequest)
 		return
 	}
-	if err := tg.SendText("<b>RAVAGER</b>\nTest alert — the bot is wired up correctly."); err != nil {
+	if err := tg.SendText(proxy.FmtTest()); err != nil {
 		http.Error(w, "telegram: "+err.Error(), http.StatusBadGateway)
 		return
 	}

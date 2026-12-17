@@ -2535,10 +2535,11 @@ RENDERERS.dashboard = async () => {
   const pct = (v) => (Number(v || 0)).toFixed(1) + "%";
   const meter = (label, value, total, colour) => {
     const w = total > 0 ? Math.max(1.5, Math.min(100, (value / total) * 100)) : 0;
+    const shown = total > 0 ? ((value / total) * 100).toFixed(1) + "%" : "—";
     return '<div class="mt-2">' +
       '<div class="flex items-center justify-between text-[11px] mb-1">' +
         '<span class="text-[#9ca3af]">' + label + "</span>" +
-        '<span class="text-white font-semibold font-mono-code" data-live="' + label + '">' + n(value) + "</span>" +
+        '<span class="text-white font-semibold font-mono-code" data-live="' + label + '" title="' + n(value) + " of " + n(total) + '">' + shown + "</span>" +
       "</div>" +
       '<div class="h-1.5 rounded-full bg-[#1a1a22] overflow-hidden"><div class="h-full rounded-full" data-bar="' + label + '" style="width:' + w.toFixed(1) + "%;background:" + colour + '"></div></div>' +
     "</div>";
@@ -4431,7 +4432,10 @@ RENDERERS.botguard = async () => {
                 '<th class="py-2.5 px-4">Fingerprint</th>' +
                 '<th class="py-2.5 px-3">Verdict</th>' +
                 '<th class="py-2.5 px-3">Hits</th>' +
+                '<th class="py-2.5 px-3">Paths</th>' +
                 '<th class="py-2.5 px-3">Last IP</th>' +
+                '<th class="py-2.5 px-3">Network</th>' +
+                '<th class="py-2.5 px-3">Telemetry</th>' +
                 '<th class="py-2.5 px-3">Last UA</th>' +
                 '<th class="py-2.5 px-3">Last seen</th>' +
                 '<th class="py-2.5 px-3 text-right">Action</th>' +
@@ -4440,11 +4444,21 @@ RENDERERS.botguard = async () => {
                 const verdict = r.blocked
                   ? badge(r.auto ? "Auto-blocked" : "Blocked", "err")
                   : r.human ? badge("Human", "on") : badge("Observed", "dim");
+                const tel = [];
+                if (r.webdriver) tel.push("webdriver");
+                if (r.plugins) tel.push(r.plugins + "p");
+                if (r.langs) tel.push(r.langs + "l");
+                if (r.timezone) tel.push(r.timezone);
+                if (r.screen) tel.push(r.screen);
+                const paths = (r.paths || []).length;
                 return '<tr class="border-b border-[#181820] last:border-0 hover:bg-white/[0.02]">' +
                   '<td class="py-2.5 px-4 font-mono-code text-white">' + esc(r.hash) + "</td>" +
                   '<td class="py-2.5 px-3">' + verdict + (r.reason ? ' <span class="text-[10.5px] text-[#6b7280]">' + esc(r.reason) + "</span>" : "") + "</td>" +
                   '<td class="py-2.5 px-3 text-gray-300">' + (r.hits || 0) + "</td>" +
+                  '<td class="py-2.5 px-3 text-gray-300" title="' + esc((r.paths || []).join("\n")) + '">' + (paths || "—") + "</td>" +
                   '<td class="py-2.5 px-3 font-mono-code text-[#9ca3af]">' + esc(r.last_ip || "—") + "</td>" +
+                  '<td class="py-2.5 px-3 text-[#9ca3af] max-w-[180px] truncate" title="' + esc((r.isp || "") + " " + (r.country || "")) + '">' + esc(r.isp || "—") + "</td>" +
+                  '<td class="py-2.5 px-3 text-[#9ca3af] max-w-[160px] truncate" title="' + esc(tel.join(" · ")) + '">' + esc(tel.join(" · ") || "—") + "</td>" +
                   '<td class="py-2.5 px-3 text-[#9ca3af] max-w-[220px] truncate" title="' + esc(r.last_ua || "") + '">' + esc(r.last_ua || "—") + "</td>" +
                   '<td class="py-2.5 px-3 text-[#6b7280] font-mono-code whitespace-nowrap">' + dateOf(r.last_seen) + "</td>" +
                   '<td class="py-2.5 px-3 text-right">' +
@@ -4569,8 +4583,8 @@ function patchKpis() {
   live("authorized", num(sy.authorized));
   live("spoofed", num(sy.spoofed));
   live("posts", num(sy.posts));
-  live("Gate pass rate", num(sy.authorized));
-  live("Error rate", num(sy.errors));
+  live("Gate pass rate", sy.requests > 0 ? (sy.pass_rate || 0).toFixed(1) + "%" : "—");
+  live("Error rate", sy.requests > 0 ? (sy.error_rate || 0).toFixed(1) + "%" : "—");
   bar("Gate pass rate", sy.pass_rate);
   bar("Error rate", sy.error_rate);
 

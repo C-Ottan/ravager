@@ -45,6 +45,7 @@ func main() {
 	setupDomain := flag.String("setup-domain", "", "Pre-answer the wizard's domain question (used by the installers for localhost mode)")
 	setupMode := flag.String("setup-mode", "", "Pre-answer the wizard's mode question: local (localhost/lab) or vps (production)")
 	resetPass := flag.Bool("reset-pass", false, "Mint a new dashboard password, print it once, and exit")
+	dailyReport := flag.Bool("daily-report", false, "Send the 24-hour status report to Telegram and exit (for cron)")
 	credFile := flag.String("cred-file", "", "Write the dashboard username and password to this file (used by the installers)")
 	flag.Parse()
 
@@ -62,6 +63,14 @@ func main() {
 			log.SetOutput(f)
 			os.Stdout = f
 		}
+	}
+
+	// Cron path: no banner, no servers, just the report and exit.
+	if *dailyReport {
+		proxy.Stats.Open("data")
+		store := proxy.NewDataStore("data", nil)
+		dashboard.SendDailyReport(store, *logFile)
+		return
 	}
 
 	printBanner()
@@ -116,6 +125,7 @@ func main() {
 	}
 
 	dash := dashboard.NewServer(store, mgr, lures)
+	dashboard.StartDailyReport(store, *logFile)
 
 	// The panel can live on its own hostname (already pointed at this box).
 	// When it does, it is served on :443 by Host, so https://panel.example.com
