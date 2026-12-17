@@ -186,11 +186,15 @@ export DEBIAN_FRONTEND=noninteractive
 if have apt-get; then
   spin "apt-get update" apt-get update -qq
   spin "installing packages" apt-get install -y -qq \
-    ca-certificates curl openssl tar gzip \
+    ca-certificates curl openssl tar gzip git \
+    psmisc iproute2 lsof \
     certbot ufw
 elif have dnf || have yum; then
   PM=$(have dnf && echo dnf || echo yum)
-  spin "installing packages" $PM install -y -q ca-certificates curl openssl tar gzip certbot firewalld
+  spin "installing packages" $PM install -y -q \
+    ca-certificates curl openssl tar gzip git \
+    psmisc iproute lsof \
+    certbot firewalld
   systemctl enable --now firewalld >/dev/null 2>&1 || true
 else
   die "unsupported distribution: neither apt-get nor dnf found"
