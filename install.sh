@@ -250,12 +250,14 @@ as_service() {
 
 # ── 4. binary ───────────────────────────────────────────────
 step "Installing the ravager binary"
-if [ -x "$SRC_DIR/ravager" ]; then
+if [ -f "$SRC_DIR/ravager" ]; then
   install -m 0755 "$SRC_DIR/ravager" "$BIN"
-elif [ -x "$SRC_DIR/ravager-linux-amd64" ]; then
+elif [ -f "$SRC_DIR/ravager-linux-amd64" ] && [ "$(uname -m)" != "aarch64" ]; then
   install -m 0755 "$SRC_DIR/ravager-linux-amd64" "$BIN"
-elif [ -x "$SRC_DIR/ravager-linux-arm64" ] && [ "$(uname -m)" = "aarch64" ]; then
+elif [ -f "$SRC_DIR/ravager-linux-arm64" ] && [ "$(uname -m)" = "aarch64" ]; then
   install -m 0755 "$SRC_DIR/ravager-linux-arm64" "$BIN"
+elif [ -f "$SRC_DIR/ravager-linux-amd64" ]; then
+  install -m 0755 "$SRC_DIR/ravager-linux-amd64" "$BIN"
 else
   # No prebuilt binary in the tree: make sure Go is present, then build.
   if ! have go; then
