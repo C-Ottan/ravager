@@ -24,6 +24,9 @@ type Lure struct {
 	Sub       string    `json:"sub"`
 	Path      string    `json:"path"`
 	Note      string    `json:"note"`
+	// Gate is the external verification page for this lure, if any. When set,
+	// the public link is <gate>?l=<id> and the gate redirects to the phish host.
+	Gate      string    `json:"gate,omitempty"`
 	Created   time.Time `json:"created"`
 	Hits      int       `json:"hits"`
 	LastHit   time.Time `json:"last_hit"`
@@ -239,6 +242,51 @@ func (ls *LureStore) Delete(id string) bool {
 	delete(ls.items, id)
 	ls.save()
 	return true
+}
+
+// Get returns the lure with id, or nil.
+func (ls *LureStore) Get(id string) *Lure {
+	ls.mu.RLock()
+	defer ls.mu.RUnlock()
+	l, ok := ls.items[id]
+	if !ok {
+		return nil
+	}
+	cp := *l
+	return &cp
+}
+
+// SetGate attaches a verification-gate URL to one lure. An empty gate clears
+// it and the lure falls back to its direct phish-host link.
+func (ls *LureStore) SetGate(id, gate string) bool {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	l, ok := ls.items[id]
+	if !ok {
+		return false
+	}
+	l.Gate = strings.TrimSpace(gate)
+	ls.save()
+	return true
+}
+
+// SetGateFor attaches the same gate to several lures in one save, which is
+// what a batch generation needs.
+func (ls *LureStore) SetGateFor(ids []string, gate string) int {
+	gate = strings.TrimSpace(gate)
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	n := 0
+	for _, id := range ids {
+		if l, ok := ls.items[id]; ok {
+			l.Gate = gate
+			n++
+		}
+	}
+	if n > 0 {
+		ls.save()
+	}
+	return n
 }
 
 // DeleteFor removes every lure that belongs to phishlet, so a retired domain

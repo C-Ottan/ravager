@@ -547,6 +547,29 @@ func (s *botStore) markHuman(fp string) {
 	s.saveLocked()
 }
 
+
+// rescueHuman unblocks a fingerprint that just proved itself through the gate
+// and marks it human, so the auto rules never block it again.
+func (s *botStore) rescueHuman(fp string) {
+	if fp == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.records[fp]
+	if !ok {
+		r = &botRecord{Hash: fp, FirstSeen: time.Now()}
+		s.records[fp] = r
+	}
+	r.Human = true
+	r.Blocked = false
+	r.Auto = false
+	r.Reason = ""
+	r.AfterLure = false
+	r.LastSeen = time.Now()
+	s.saveLocked()
+}
+
 func (s *botStore) isBlocked(fp string) bool {
 	if fp == "" {
 		return false

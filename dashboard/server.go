@@ -505,6 +505,21 @@ func (s *Server) lureURL(l *proxy.Lure) string {
 	return "https://" + host + l.Path
 }
 
+// gateLink builds the public link for a lure that carries a verification gate:
+// the gate page is opened with the lure id, and the gate redirects to the
+// phish host with a one-time token.
+func gateLink(gate, id string) string {
+	gate = strings.TrimSpace(gate)
+	if gate == "" {
+		return ""
+	}
+	sep := "?"
+	if strings.Contains(gate, "?") {
+		sep = "&"
+	}
+	return gate + sep + "l=" + id
+}
+
 type lureRow struct {
 	*proxy.Lure
 	URL  string `json:"url"`
@@ -530,6 +545,9 @@ func (s *Server) lureRows(list []*proxy.Lure) []lureRow {
 		if host != "" {
 			url = "https://" + host + l.Path
 		}
+		if g := gateLink(l.Gate, l.ID); g != "" {
+			url = g
+		}
 		out = append(out, lureRow{Lure: l, URL: url, Host: host})
 	}
 	return out
@@ -548,6 +566,7 @@ func (s *Server) handleLureBatch(w http.ResponseWriter, r *http.Request) {
 		Phishlet string `json:"phishlet"`
 		Sub      string `json:"sub"`
 		Note     string `json:"note"`
+		Gate     string `json:"gate"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
@@ -570,6 +589,16 @@ func (s *Server) handleLureBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if strings.TrimSpace(req.Gate) != "" {
+		ids := make([]string, 0, len(made))
+		for _, l := range made {
+			ids = append(ids, l.ID)
+		}
+		s.lures.SetGateFor(ids, req.Gate)
+		for _, l := range made {
+			l.Gate = strings.TrimSpace(req.Gate)
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(s.lureRows(made))
 }
@@ -580,6 +609,7 @@ func (s *Server) handleLureCreate(w http.ResponseWriter, r *http.Request) {
 		Note     string `json:"note"`
 		Phishlet string `json:"phishlet"`
 		Sub      string `json:"sub"`
+		Gate     string `json:"gate"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
@@ -602,8 +632,12 @@ func (s *Server) handleLureCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if strings.TrimSpace(req.Gate) != "" {
+		s.lures.SetGate(l.ID, req.Gate)
+		l.Gate = strings.TrimSpace(req.Gate)
+	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(l)
+	json.NewEncoder(w).Encode(s.lureRows([]*proxy.Lure{l})[0])
 }
 
 func (s *Server) handleLureDelete(w http.ResponseWriter, r *http.Request) {

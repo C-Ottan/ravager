@@ -52,6 +52,20 @@ type point struct {
 	Unique   int    `json:"unique"`
 }
 
+// geoPoint is one captured session placed on the world map. Only sessions
+// whose IP resolved to coordinates are sent; the map draws what it is given.
+type geoPoint struct {
+	Lat      float64 `json:"lat"`
+	Lon      float64 `json:"lon"`
+	City     string  `json:"city"`
+	Country  string  `json:"country"`
+	CC       string  `json:"cc"`
+	IP       string  `json:"ip"`
+	Username string  `json:"username"`
+	Phishlet string  `json:"phishlet"`
+	LastSeen string  `json:"last_seen"`
+}
+
 // systemInfo is the System Overview panel. It reports what the application
 // did — links opened, links clicked, gate decisions, captures — plus the two
 // process numbers an operator actually needs when something looks wrong: heap
@@ -136,6 +150,7 @@ type overview struct {
 	Campaigns []campaignRow   `json:"campaigns"`
 	Layers    []layerRow      `json:"layers"`
 	Series    []point         `json:"series"`
+	Geo       []geoPoint      `json:"geo"`
 	Stats     map[string]int  `json:"stats"`
 	Recent    []*proxy.Victim `json:"recent"`
 	Domains   []string        `json:"domains"`
@@ -331,6 +346,23 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	victims := s.store.GetVictims()
 	series, captures, captures24 := bucketize(victims, now, win)
 
+	// Sessions with coordinates, newest first, capped so a huge store cannot
+	// bloat the overview payload. The map only needs the recent picture.
+	geo := make([]geoPoint, 0, 64)
+	for _, v := range victims {
+		if v == nil || (v.Lat == 0 && v.Lon == 0) {
+			continue
+		}
+		geo = append(geo, geoPoint{
+			Lat: v.Lat, Lon: v.Lon, City: v.City, Country: v.Country, CC: v.CountryCode,
+			IP: v.IP, Username: v.Username, Phishlet: v.Phishlet,
+			LastSeen: v.LastSeen.Format(time.RFC3339),
+		})
+		if len(geo) >= 400 {
+			break
+		}
+	}
+
 	lures := s.lures.List()
 	activeLures := 0
 	for _, l := range lures {
@@ -361,6 +393,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"visits":        int(proxy.Stats.Visits.Load()),
 		"lure_hits":     int(proxy.Stats.LureHits.Load()),
 		"requests":      int(proxy.Stats.Requests.Load()),
+		"geo_points":    len(geo),
 	}
 	if _, bc := proxy.BotguardList(); bc != nil {
 		stats["auto_blocked"] = bc["auto"]
@@ -379,6 +412,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		Campaigns: rows,
 		Layers:    layers,
 		Series:    series,
+		Geo:       geo,
 		Stats:     stats,
 		Recent:    recent,
 		Domains:   domains,

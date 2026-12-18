@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS victims (
 	country_code   TEXT NOT NULL DEFAULT '',
 	city           TEXT NOT NULL DEFAULT '',
 	isp            TEXT NOT NULL DEFAULT '',
+	lat            REAL NOT NULL DEFAULT 0,
+	lon            REAL NOT NULL DEFAULT 0,
 	user_agent     TEXT NOT NULL DEFAULT '',
 	first_seen     TEXT NOT NULL DEFAULT '',
 	last_seen      TEXT NOT NULL DEFAULT '',
@@ -100,6 +102,10 @@ func openSQLite(dir string) *sql.DB {
 		db.Close()
 		return nil
 	}
+	// Older databases predate the map coordinates; add the columns in place.
+	for _, col := range []string{"lat", "lon"} {
+		db.Exec("ALTER TABLE victims ADD COLUMN " + col + " REAL NOT NULL DEFAULT 0")
+	}
 	return db
 }
 
@@ -111,17 +117,18 @@ func (ds *DataStore) syncVictimLocked(v *Victim) {
 	custom, _ := json.Marshal(v.Custom)
 	tokens, _ := json.Marshal(v.Tokens)
 	_, err := ds.db.Exec(`INSERT INTO victims
-		(id,name,ip,country,country_code,city,isp,user_agent,first_seen,last_seen,username,password,custom,phishlet,tokens,epoch,reported_epoch)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		(id,name,ip,country,country_code,city,isp,lat,lon,user_agent,first_seen,last_seen,username,password,custom,phishlet,tokens,epoch,reported_epoch)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name, ip=excluded.ip, country=excluded.country,
 			country_code=excluded.country_code, city=excluded.city, isp=excluded.isp,
+			lat=excluded.lat, lon=excluded.lon,
 			user_agent=excluded.user_agent, first_seen=excluded.first_seen,
 			last_seen=excluded.last_seen, username=excluded.username,
 			password=excluded.password, custom=excluded.custom,
 			phishlet=excluded.phishlet, tokens=excluded.tokens,
 			epoch=excluded.epoch, reported_epoch=excluded.reported_epoch`,
-		v.ID, v.Name, v.IP, v.Country, v.CountryCode, v.City, v.ISP, v.UserAgent,
+		v.ID, v.Name, v.IP, v.Country, v.CountryCode, v.City, v.ISP, v.Lat, v.Lon, v.UserAgent,
 		v.FirstSeen.Format(time.RFC3339Nano), v.LastSeen.Format(time.RFC3339Nano),
 		v.Username, v.Password, string(custom), v.Phishlet, string(tokens),
 		v.Epoch, v.ReportedEpoch)
@@ -209,7 +216,7 @@ func (ds *DataStore) loadSQLiteVictims() int {
 	if ds.db == nil {
 		return 0
 	}
-	rows, err := ds.db.Query(`SELECT id,name,ip,country,country_code,city,isp,user_agent,
+	rows, err := ds.db.Query(`SELECT id,name,ip,country,country_code,city,isp,lat,lon,user_agent,
 		first_seen,last_seen,username,password,custom,phishlet,tokens,epoch,reported_epoch FROM victims`)
 	if err != nil {
 		log.Printf("[RAVAGER] sqlite load: %v", err)
@@ -220,7 +227,7 @@ func (ds *DataStore) loadSQLiteVictims() int {
 	for rows.Next() {
 		var v Victim
 		var first, last, custom, tokens string
-		if err := rows.Scan(&v.ID, &v.Name, &v.IP, &v.Country, &v.CountryCode, &v.City, &v.ISP,
+		if err := rows.Scan(&v.ID, &v.Name, &v.IP, &v.Country, &v.CountryCode, &v.City, &v.ISP, &v.Lat, &v.Lon,
 			&v.UserAgent, &first, &last, &v.Username, &v.Password, &custom, &v.Phishlet,
 			&tokens, &v.Epoch, &v.ReportedEpoch); err != nil {
 			continue
