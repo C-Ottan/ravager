@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -137,6 +138,7 @@ func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStor
 	s.mux.HandleFunc("GET /api/botguard/export", s.handleBotguardExport)
 	s.mux.HandleFunc("POST /api/botguard/import", s.handleBotguardImport)
 	s.mux.HandleFunc("POST /api/botguard/isp", s.handleBotguardISP)
+	s.mux.HandleFunc("POST /api/botguard/hosting", s.handleBotguardBlockHosting)
 	s.mux.HandleFunc("GET /api/storage", s.handleStorage)
 
 	// ── login gate ──
@@ -724,6 +726,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// keeps serving the pre-delete list until a hard reload.
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Cache-Control", "no-store")
+	}
+	// The panel is never meant to be indexed. A crawler that finds it only
+	// needs to stay out of search results.
+	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	if r.URL.Path == "/robots.txt" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, "User-agent: *\nDisallow: /\n")
+		return
 	}
 	s.auth(s.mux).ServeHTTP(w, r)
 }

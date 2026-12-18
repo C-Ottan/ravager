@@ -113,6 +113,13 @@ type botRecord struct {
 	Human     bool      `json:"human"`
 	FirstSeen time.Time `json:"first_seen"`
 	LastSeen  time.Time `json:"last_seen"`
+	// BlockedAt is the moment the fingerprint became blocked. The bell stamps
+	// on it so a re-sighting does not re-ring the same block.
+	BlockedAt time.Time `json:"blocked_at,omitempty"`
+	// AfterLure marks a blocked fingerprint that requested a live lure path.
+	// A bot does not know the lure path, so this is the signal that a real
+	// visitor may have been turned away.
+	AfterLure bool      `json:"after_lure,omitempty"`
 	LastUA    string    `json:"last_ua"`
 	LastIP    string    `json:"last_ip"`
 	Reason    string    `json:"reason"`
@@ -153,6 +160,36 @@ var datacenterISPs = []string{
 	"m247", "datacamp", "packet", "equinix", "hostinger", "ionos", "netcup",
 }
 
+// hostingISPs are the pure hosting networks: nobody browses the web from
+// them, so a fingerprint that resolves to one is blocked on its first hit
+// instead of waiting for the three-hit rule. Cloudflare and Akamai are left
+// out on purpose: corporate Zscaler/WARP egress resolves there and a real
+// victim can come from those ranges.
+var hostingISPs = []string{
+	"amazon", "aws", "digitalocean", "hetzner", "ovh", "linode", "vultr",
+	"google cloud", "microsoft azure", "azure", "oracle", "contabo",
+	"scaleway", "alibaba", "tencent", "choopa", "leaseweb", "m247",
+	"datacamp", "packet", "equinix", "hostinger", "ionos", "netcup",
+	"solidcore", "bandito", "sapinet", "virtual systems", "eweka", "railway",
+	"dedik", "1337 services", "techties", "ucloud", "timeweb", "hypernet",
+	"cloudie", "tal.de", "mistral", "sakura", "hivelocity", "interserver",
+	"aceville", "ps internet", "dedicatednodes", "nieuwenhuis",
+}
+
+// isHostingISP reports whether isp is a pure hosting network.
+func isHostingISP(isp string) bool {
+	isp = strings.ToLower(isp)
+	if isp == "" {
+		return false
+	}
+	for _, d := range hostingISPs {
+		if strings.Contains(isp, d) {
+			return true
+		}
+	}
+	return false
+}
+
 func isDatacenterISP(isp string) bool {
 	isp = strings.ToLower(isp)
 	if isp == "" {
@@ -174,6 +211,8 @@ type botStore struct {
 	path    string
 	geoBusy map[string]bool
 	ispPath string
+
+	lastPrune time.Time
 
 	// blockedISPs holds operator-chosen ISP patterns (lowercased). Any
 	// fingerprint whose resolved ISP contains one of them is blocked, even
@@ -288,11 +327,58 @@ func (s *botStore) observe(fp, ip, ua, reason string, autoBlock bool) {
 		r.Reason = reason
 	}
 	if autoBlock && !r.Human && !r.Blocked {
-		r.Blocked = true
-		r.Auto = true
+		r.markBlocked(true, reason)
 	}
 	s.judgeLocked(r)
+	s.pruneLocked(now)
 	s.saveLocked()
+}
+
+// Retention windows for the live table. Observed fingerprints are one-off
+// scanners and age out quickly; a verified human is kept longer because a
+// returning victim may come back to finish a stalled sign-in.
+const (
+	pruneObserved = 7 * 24 * time.Hour
+	pruneHuman    = 30 * 24 * time.Hour
+	pruneEvery    = time.Hour
+	archiveCap    = 400
+)
+
+// pruneLocked drops stale live records and trims the blocked archive so the
+// store and the dashboard never grow without bound. Blocked fingerprints are
+// kept (they are the blocklist) but the oldest beyond archiveCap go.
+func (s *botStore) pruneLocked(now time.Time) {
+	if !s.lastPrune.IsZero() && now.Sub(s.lastPrune) < pruneEvery {
+		return
+	}
+	s.lastPrune = now
+	var blocked []*botRecord
+	for h, r := range s.records {
+		if r == nil {
+			delete(s.records, h)
+			continue
+		}
+		if r.Blocked {
+			blocked = append(blocked, r)
+			continue
+		}
+		age := now.Sub(r.LastSeen)
+		if r.Human {
+			if age > pruneHuman {
+				delete(s.records, h)
+			}
+		} else if age > pruneObserved {
+			delete(s.records, h)
+		}
+	}
+	if len(blocked) > archiveCap {
+		sort.Slice(blocked, func(i, j int) bool {
+			return blocked[i].LastSeen.After(blocked[j].LastSeen)
+		})
+		for _, r := range blocked[archiveCap:] {
+			delete(s.records, r.Hash)
+		}
+	}
 }
 
 // judgeLocked applies the behavioural auto-block rules to a fingerprint that
@@ -305,20 +391,46 @@ func (s *botStore) judgeLocked(r *botRecord) {
 	// nothing from that network gets through, even a browser that passed
 	// telemetry.
 	if s.ispBlocked(r.ISP) {
-		r.Blocked, r.Auto, r.Reason = true, false, "isp"
+		r.markBlocked(false, "isp")
 		return
 	}
 	if r.Human {
 		return
 	}
 	switch {
+	case r.ISP != "" && isHostingISP(r.ISP):
+		r.markBlocked(true, "hosting")
 	case r.Hits >= autoHitLimit:
-		r.Blocked, r.Auto, r.Reason = true, true, "high-hit"
+		r.markBlocked(true, "high-hit")
 	case len(r.Paths) >= autoPathLimit:
-		r.Blocked, r.Auto, r.Reason = true, true, "many-paths"
+		r.markBlocked(true, "many-paths")
 	case r.ISP != "" && isDatacenterISP(r.ISP) && r.Hits >= 3:
-		r.Blocked, r.Auto, r.Reason = true, true, "datacenter"
+		r.markBlocked(true, "datacenter")
 	}
+}
+
+// markBlocked flips a record to blocked and stamps the moment, so the bell
+// rings once per block instead of on every later sighting.
+func (r *botRecord) markBlocked(auto bool, reason string) {
+	if !r.Blocked {
+		r.BlockedAt = time.Now()
+	}
+	r.Blocked, r.Auto, r.Reason = true, auto, reason
+}
+
+// noteLureHit records that a blocked fingerprint asked for a live lure path.
+func (s *botStore) noteLureHit(fp string) {
+	if fp == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.records[fp]
+	if !ok || !r.Blocked || r.AfterLure {
+		return
+	}
+	r.AfterLure = true
+	s.saveLocked()
 }
 
 // ispBlocked reports whether an ISP matches the operator's blocklist. Matching
@@ -497,7 +609,7 @@ func (s *botStore) List() []*botRecord {
 // BotguardList is the dashboard read: every fingerprint plus the counts.
 func BotguardList() ([]*botRecord, map[string]int) {
 	list := botguard.List()
-	blocked, auto, human := 0, 0, 0
+	blocked, auto, human, afterLure := 0, 0, 0, 0
 	for _, r := range list {
 		if r.Blocked {
 			blocked++
@@ -508,8 +620,11 @@ func BotguardList() ([]*botRecord, map[string]int) {
 		if r.Human {
 			human++
 		}
+		if r.Blocked && r.AfterLure {
+			afterLure++
+		}
 	}
-	return list, map[string]int{"total": len(list), "blocked": blocked, "auto": auto, "human": human}
+	return list, map[string]int{"total": len(list), "blocked": blocked, "auto": auto, "human": human, "after_lure": afterLure}
 }
 
 // BotguardSetBlocked is the dashboard write.
@@ -545,7 +660,7 @@ func BotguardSuggestedISPs() []ISPCount {
 	defer botguard.mu.RUnlock()
 	counts := map[string]int{}
 	for _, r := range botguard.records {
-		if r == nil || r.ISP == "" || botguard.ispBlocked(r.ISP) {
+		if r == nil || r.ISP == "" || r.Blocked || r.Human || botguard.ispBlocked(r.ISP) {
 			continue
 		}
 		if !isDatacenterISP(r.ISP) {
@@ -564,6 +679,45 @@ func BotguardSuggestedISPs() []ISPCount {
 		return out[i].ISP < out[j].ISP
 	})
 	return out
+}
+
+// BotguardBlockHostingISPs adds every pure hosting ISP seen in the traffic to
+// the operator blocklist in one call. Cloudflare/Akamai are skipped because a
+// real victim can egress through them. Returns the ISPs added and how many
+// records were blocked.
+func BotguardBlockHostingISPs() ([]string, int) {
+	s := botguard
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.blockedISPs == nil {
+		s.blockedISPs = map[string]bool{}
+	}
+	added := make([]string, 0, 16)
+	seen := map[string]bool{}
+	for _, r := range s.records {
+		if r == nil || r.ISP == "" || !isHostingISP(r.ISP) {
+			continue
+		}
+		isp := strings.ToLower(strings.TrimSpace(r.ISP))
+		if isp == "" || s.blockedISPs[isp] || seen[isp] {
+			continue
+		}
+		seen[isp] = true
+		s.blockedISPs[isp] = true
+		added = append(added, isp)
+	}
+	affected := 0
+	for _, r := range s.records {
+		if r == nil || r.Blocked || !s.ispBlocked(r.ISP) {
+			continue
+		}
+		r.markBlocked(false, "isp")
+		affected++
+	}
+	sort.Strings(added)
+	s.saveISPsLocked()
+	s.saveLocked()
+	return added, affected
 }
 
 // BotguardSetISP adds or removes an ISP pattern. Adding blocks every known
@@ -587,7 +741,7 @@ func BotguardSetISP(isp string, blocked bool) (int, bool) {
 			if r == nil || r.Blocked || !s.ispBlocked(r.ISP) {
 				continue
 			}
-			r.Blocked, r.Auto, r.Reason = true, false, "isp"
+			r.markBlocked(false, "isp")
 			affected++
 		}
 	} else {
@@ -703,7 +857,7 @@ func BotguardBlockHashes(hashes []string) ([]string, int) {
 			already++
 			continue
 		}
-		r.Blocked, r.Auto, r.Reason = true, false, "import"
+		r.markBlocked(false, "import")
 		newly = append(newly, h)
 	}
 	s.saveLocked()
@@ -730,6 +884,9 @@ func (e *Engine) botBlocked(r *http.Request) bool {
 		return true
 	}
 	if botguard.isBlocked(fp) {
+		if e.knowsLurePath(r.URL.Path) {
+			botguard.noteLureHit(fp)
+		}
 		botguard.observe(fp, ip, ua, "", false)
 		return true
 	}
@@ -738,6 +895,23 @@ func (e *Engine) botBlocked(r *http.Request) bool {
 		return true
 	}
 	botguard.observe(fp, ip, ua, "", false)
+	return false
+}
+
+// knowsLurePath reports whether p is a live lure path for this campaign. A
+// blocked fingerprint that carries it clicked a real link.
+func (e *Engine) knowsLurePath(p string) bool {
+	if !e.lureGateEnabled() {
+		return false
+	}
+	if e.lures != nil && e.lures.HasPath(e.phishlet, p) {
+		return true
+	}
+	for _, re := range e.staticLures {
+		if re.MatchString(p) {
+			return true
+		}
+	}
 	return false
 }
 

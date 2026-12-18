@@ -33,7 +33,8 @@ func TestBotStoreBehaviouralAutoBlock(t *testing.T) {
 func TestBotStoreDatacenterBlock(t *testing.T) {
 	s := &botStore{records: map[string]*botRecord{}}
 	s.observe("dc", "5.6.7.8", "Mozilla/5.0 Chrome/120", "", false)
-	s.recordGeo("dc", "DigitalOcean, LLC", "US")
+	// Cloudflare stays on the three-hit rule: a real victim can egress there.
+	s.recordGeo("dc", "Cloudflare, Inc.", "US")
 	for i := 0; i < 3; i++ {
 		s.observe("dc", "5.6.7.8", "Mozilla/5.0 Chrome/120", "", false)
 	}
@@ -43,6 +44,46 @@ func TestBotStoreDatacenterBlock(t *testing.T) {
 	}
 	if !isDatacenterISP("Hetzner Online GmbH") || isDatacenterISP("Comcast Cable") {
 		t.Fatal("datacenter ISP detection wrong")
+	}
+}
+
+func TestBotStoreHostingBlocksOnFirstHit(t *testing.T) {
+	s := &botStore{records: map[string]*botRecord{}}
+	s.observe("h", "5.6.7.8", "Mozilla/5.0 Chrome/120", "", false)
+	s.recordGeo("h", "DigitalOcean, LLC", "US")
+	r := s.records["h"]
+	if !r.Blocked || !r.Auto || r.Reason != "hosting" {
+		t.Fatalf("expected first-hit hosting block, got %+v", r)
+	}
+	if !isHostingISP("DigitalOcean, LLC") || isHostingISP("Cloudflare, Inc.") || isHostingISP("Comcast Cable") {
+		t.Fatal("hosting ISP classification wrong")
+	}
+}
+
+func TestBotStoreAfterLureSignal(t *testing.T) {
+	s := &botStore{records: map[string]*botRecord{}}
+	s.observe("b", "1.2.3.4", "curl/8", "user-agent", true)
+	s.noteLureHit("b")
+	if !s.records["b"].AfterLure {
+		t.Fatal("blocked fingerprint that hit a lure should be marked after-lure")
+	}
+}
+
+func TestBotStorePruneKeepsBlocked(t *testing.T) {
+	s := &botStore{records: map[string]*botRecord{}}
+	old := time.Now().Add(-10 * 24 * time.Hour)
+	s.records["stale"] = &botRecord{Hash: "stale", LastSeen: old}
+	s.records["human"] = &botRecord{Hash: "human", Human: true, LastSeen: old}
+	s.records["blocked"] = &botRecord{Hash: "blocked", Blocked: true, LastSeen: old}
+	s.pruneLocked(time.Now())
+	if _, ok := s.records["stale"]; ok {
+		t.Fatal("stale observed record should be pruned")
+	}
+	if _, ok := s.records["human"]; !ok {
+		t.Fatal("human record within 30 days should be kept")
+	}
+	if _, ok := s.records["blocked"]; !ok {
+		t.Fatal("blocked record is the blocklist and must be kept")
 	}
 }
 

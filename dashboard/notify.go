@@ -104,15 +104,18 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Auto-blocked fingerprints ring the bell too, so a bot caught at the edge
-	// is visible without opening the Botguard page. One item per fingerprint;
-	// the stamp moves when the fingerprint is seen again, so a fresh block
-	// wakes the same item up instead of stacking duplicates.
+	// is visible without opening the Botguard page. One item per fingerprint,
+	// stamped on the moment it was blocked: a later sighting does not re-ring
+	// the same block, so the bell stays quiet once you have seen it.
 	if list, _ := proxy.BotguardList(); len(list) > 0 {
 		for _, r := range list {
 			if r == nil || !r.Auto || !r.Blocked {
 				continue
 			}
-			at := r.LastSeen
+			at := r.BlockedAt
+			if at.IsZero() {
+				at = r.LastSeen
+			}
 			if at.IsZero() {
 				at = r.FirstSeen
 			}
@@ -137,7 +140,44 @@ func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 				Title: "Bot blocked: " + r.Hash,
 				Body:  body,
 				Time:  at.Format(time.RFC3339),
-				Stamp: fmt.Sprintf("botguard:%s@%d#%d", r.Hash, at.UnixNano(), r.Hits),
+				Stamp: fmt.Sprintf("botguard:%s@%d", r.Hash, at.UnixNano()),
+				Count: 1,
+				at:    at,
+			})
+		}
+	}
+
+	// A blocked fingerprint that asked for a live lure path clicked a real
+	// link. That is the one case where a human may have been turned away, so
+	// it gets its own bell item instead of hiding in the log stream.
+	if list, _ := proxy.BotguardList(); len(list) > 0 {
+		for _, r := range list {
+			if r == nil || !r.Blocked || !r.AfterLure {
+				continue
+			}
+			at := r.LastSeen
+			if at.IsZero() {
+				at = r.BlockedAt
+			}
+			if at.IsZero() {
+				continue
+			}
+			body := "clicked a live lure path"
+			if r.ISP != "" {
+				body += " \u00b7 " + r.ISP
+			}
+			if r.LastIP != "" {
+				body += " \u00b7 " + dropPort(r.LastIP)
+			}
+			items = append(items, &notification{
+				ID:    "botguard-lure:" + r.Hash,
+				Kind:  "botguard",
+				Page:  "botguard",
+				Ref:   r.Hash,
+				Title: "Possible human blocked: " + r.Hash,
+				Body:  body,
+				Time:  at.Format(time.RFC3339),
+				Stamp: fmt.Sprintf("botguard-lure:%s@%d", r.Hash, at.UnixNano()),
 				Count: 1,
 				at:    at,
 			})

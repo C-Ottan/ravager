@@ -334,6 +334,23 @@ func (ls *LureStore) LenFor(phishlet string) int {
 	return n
 }
 
+// HasPath reports whether p is a live lure path for phishlet, without
+// recording a hit. Used to tell a blocked fingerprint that knew the lure path
+// (a real visitor) from one that was guessing.
+func (ls *LureStore) HasPath(phishlet, p string) bool {
+	ls.mu.RLock()
+	defer ls.mu.RUnlock()
+	for _, l := range ls.items {
+		if l.Phishlet != "" && l.Phishlet != phishlet {
+			continue
+		}
+		if l.re != nil && l.re.MatchString(p) && l.Active(time.Now()) {
+			return true
+		}
+	}
+	return false
+}
+
 // ListFor returns the lures belonging to phishlet.
 func (ls *LureStore) ListFor(phishlet string) []*Lure {
 	all := ls.List()

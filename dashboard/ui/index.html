@@ -4604,7 +4604,7 @@ RENDERERS.after.logs = () => {
 /* ── botguard ──────────────────────────────────────────────── */
 RENDERERS.prime.botguard = async () => { await loadBotguard(); };
 
-const BG = { q: "", filter: "all" };
+const BG = { q: "", filter: "all", showAllSug: false };
 
 RENDERERS.botguard = async () => {
   const all = DB.botguard || [];
@@ -4614,6 +4614,7 @@ RENDERERS.botguard = async () => {
     if (BG.filter === "auto" && !r.auto) return false;
     if (BG.filter === "human" && !r.human) return false;
     if (BG.filter === "clean" && (r.blocked || r.human)) return false;
+    if (BG.filter === "afterlure" && !(r.blocked && r.after_lure)) return false;
     if (BG.q) {
       const hay = (r.hash + " " + (r.last_ua || "") + " " + (r.last_ip || "") + " " + (r.reason || "")).toLowerCase();
       if (!hay.includes(BG.q.toLowerCase())) return false;
@@ -4630,11 +4631,12 @@ RENDERERS.botguard = async () => {
     "</div>";
 
   const stats =
-    '<div class="grid grid-cols-2 xl:grid-cols-4 gap-3 shrink-0">' +
+    '<div class="grid grid-cols-2 xl:grid-cols-5 gap-3 shrink-0">' +
       stat("Fingerprints", c.total || 0, "text-white") +
       stat("Blocked", c.blocked || 0, "text-[#ef233c]") +
       stat("Auto-blocked", c.auto || 0, "text-[#f59e0b]") +
       stat("Verified human", c.human || 0, "text-[#10b981]") +
+      stat("Blocked after lure", c.after_lure || 0, (c.after_lure || 0) > 0 ? "text-[#f59e0b]" : "text-[#6b7280]") +
     "</div>";
 
   const chip = (v, label) => {
@@ -4647,7 +4649,7 @@ RENDERERS.botguard = async () => {
     '<div class="eg-panel p-4 shrink-0">' +
       '<div class="flex flex-wrap items-center justify-between gap-3">' +
         '<div class="flex flex-wrap items-center gap-1.5">' +
-          chip("all", "All") + chip("blocked", "Blocked") + chip("auto", "Auto") + chip("human", "Human") + chip("clean", "Clean") +
+          chip("all", "All") + chip("blocked", "Blocked") + chip("auto", "Auto") + chip("human", "Human") + chip("clean", "Clean") + chip("afterlure", "Blocked after lure") +
         "</div>" +
         '<div class="flex flex-wrap items-center gap-2">' +
           '<input id="bgQ" value="' + esc(BG.q) + '" placeholder="Search hash, UA, IP…" class="h-[34px] px-3 w-[220px] rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-gray-200 focus:outline-none focus:border-[#ef233c]">' +
@@ -4659,9 +4661,11 @@ RENDERERS.botguard = async () => {
     "</div>";
 
   const isps = DB.botguardISPs || [];
-  const sug = DB.botguardSuggested || [];
+  const sugAll = DB.botguardSuggested || [];
+  const sug = BG.showAllSug ? sugAll : sugAll.slice(0, 6);
+  const sugMore = sugAll.length - sug.length;
   const ispPanel =
-    '<div class="eg-panel p-4 shrink-0">' +
+    '<div class="eg-panel p-4 shrink-0 max-h-[230px] overflow-y-auto">' +
       '<div class="flex flex-wrap items-center justify-between gap-3">' +
         '<div class="min-w-0">' +
           '<div class="text-[12.5px] font-semibold text-white">Blocked ISPs</div>' +
@@ -4670,6 +4674,7 @@ RENDERERS.botguard = async () => {
         '<div class="flex items-center gap-2">' +
           '<input id="bgIsp" placeholder="ISP word, e.g. Amazon" class="h-[34px] px-3 w-[200px] rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-gray-200 focus:outline-none focus:border-[#ef233c]">' +
           '<button type="button" id="bgIspAdd" class="h-[34px] px-3 rounded-lg bg-[#331218] border border-[#691c28] text-[#ef233c] text-[12px] font-semibold hover:bg-[#3d161d]">Block ISP</button>' +
+          '<button type="button" id="bgBlockHosting" class="h-[34px] px-3 rounded-lg bg-[#16161e] border border-[#282834] text-gray-200 text-[12px] font-semibold hover:bg-[#1d1d27]" title="Block every hosting ISP seen in your traffic">Block all hosting</button>' +
         "</div>" +
       "</div>" +
       (isps.length
@@ -4683,7 +4688,11 @@ RENDERERS.botguard = async () => {
             sug.map((s) =>
               '<button type="button" data-isp-add="' + esc(s.isp) + '" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border bg-[#16161e] border-[#282834] text-[#cbd5e1] text-[11.5px] font-semibold hover:border-[#691c28] hover:text-white" title="Block this ISP">' + esc(s.isp) +
                 ' <span class="text-[10px] text-[#6b7280]">' + (s.count || 0) + '</span></button>'
-            ).join("") + "</div></div>"
+            ).join("") +
+            (sugMore > 0
+              ? '<button type="button" id="bgSugMore" class="px-2.5 py-0.5 rounded-full border border-dashed border-[#3a3a4a] text-[#9ca3af] text-[11.5px] font-semibold hover:text-white">+' + sugMore + ' more</button>'
+              : "") +
+            "</div></div>"
         : "") +
     "</div>";
 
@@ -4717,7 +4726,7 @@ RENDERERS.botguard = async () => {
                 const paths = (r.paths || []).length;
                 return '<tr class="border-b border-[#181820] last:border-0 hover:bg-white/[0.02]">' +
                   '<td class="py-2.5 px-4 font-mono-code text-white">' + esc(r.hash) + "</td>" +
-                  '<td class="py-2.5 px-3">' + verdict + (r.reason ? ' <span class="text-[10.5px] text-[#6b7280]">' + esc(r.reason) + "</span>" : "") + "</td>" +
+                  '<td class="py-2.5 px-3">' + verdict + (r.reason ? ' <span class="text-[10.5px] text-[#6b7280]">' + esc(r.reason) + "</span>" : "") + (r.blocked && r.after_lure ? ' <span class="text-[10px] font-semibold text-[#f59e0b]" title="This blocked fingerprint requested a live lure path">after-lure</span>' : "") + "</td>" +
                   '<td class="py-2.5 px-3 text-gray-300">' + (r.hits || 0) + "</td>" +
                   '<td class="py-2.5 px-3 text-gray-300" title="' + esc((r.paths || []).join("\n")) + '">' + (paths || "—") + "</td>" +
                   '<td class="py-2.5 px-3 font-mono-code text-[#9ca3af]">' + esc(r.last_ip || "—") + "</td>" +
@@ -4793,6 +4802,15 @@ RENDERERS.after.botguard = () => {
     } catch (err) { toast(err.message || "failed", "err"); }
   };
   $("bgIspAdd") && $("bgIspAdd").addEventListener("click", addIsp);
+  $("bgBlockHosting") && $("bgBlockHosting").addEventListener("click", async () => {
+    try {
+      const r = await post("/api/botguard/hosting", {});
+      toast("Blocked " + (r.added || []).length + " hosting ISP" + ((r.added || []).length === 1 ? "" : "s") + " (" + (r.affected || 0) + " record" + ((r.affected || 0) === 1 ? "" : "s") + " blocked)", "ok");
+      await loadBotguard();
+      renderCurrentView();
+    } catch (err) { toast(err.message || "failed", "err"); }
+  });
+  $("bgSugMore") && $("bgSugMore").addEventListener("click", () => { BG.showAllSug = true; renderCurrentView(); });
   $("bgIsp") && $("bgIsp").addEventListener("keydown", (e) => { if (e.key === "Enter") addIsp(); });
   root.querySelectorAll("[data-isp-add]").forEach((b) => b.addEventListener("click", async () => {
     try {

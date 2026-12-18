@@ -144,3 +144,15 @@ func (s *Server) handleBotguardISP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleBotguardBlockHosting blocks every pure hosting ISP seen in the
+// traffic in one click.
+func (s *Server) handleBotguardBlockHosting(w http.ResponseWriter, r *http.Request) {
+	added, affected := proxy.BotguardBlockHostingISPs()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"added":    added,
+		"affected": affected,
+		"isps":     proxy.BotguardISPs(),
+	})
+}
+
