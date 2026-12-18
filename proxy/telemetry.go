@@ -39,9 +39,19 @@ type Telemetry struct {
 	// ring holds per-second request counts for the trailing minute, so the
 	// panel can show a live rate instead of a lifetime average that never
 	// moves. Slots are stamped because the ring wraps every 60 seconds.
-	mu      sync.Mutex
-	ring    [60]int64
-	ringSec [60]int64
+	mu       sync.Mutex
+	ring     [60]int64
+	ringSec  [60]int64
+	lureRing [60]int64
+	lureSec  [60]int64
+}
+
+// TrafficPoint is one second of live traffic: requests and lure clicks that
+// arrived in that second. The dashboard draws the last minute as a live graph.
+type TrafficPoint struct {
+	T     int64 `json:"t"`
+	Req   int   `json:"req"`
+	Click int   `json:"click"`
 }
 
 // Stats is the process-wide counter set. The proxy is one process serving one
@@ -125,7 +135,20 @@ func (t *Telemetry) Clear() { t.Clearance.Add(1) }
 func (t *Telemetry) Miss()  { t.Unmatched.Add(1) }
 func (t *Telemetry) Fail()  { t.Errors.Add(1) }
 
-func (t *Telemetry) Lure() { t.LureHits.Add(1); t.lureProc.Add(1); t.flush() }
+func (t *Telemetry) Lure() {
+	t.LureHits.Add(1)
+	t.lureProc.Add(1)
+	sec := time.Now().Unix()
+	slot := sec % 60
+	t.mu.Lock()
+	if t.lureSec[slot] != sec {
+		t.lureSec[slot] = sec
+		t.lureRing[slot] = 0
+	}
+	t.lureRing[slot]++
+	t.mu.Unlock()
+	t.flush()
+}
 func (t *Telemetry) Post() { t.Posts.Add(1); t.flush() }
 func (t *Telemetry) Visit() {
 	t.Visits.Add(1)
@@ -142,6 +165,49 @@ func (t *Telemetry) rateLocked(now time.Time) float64 {
 		}
 	}
 	return float64(sum) / 60
+}
+
+// Traffic returns the trailing minute, one point per second, oldest first.
+// Seconds with no traffic are zero-filled so the graph always spans the full
+// window and the line drops to zero instead of stretching across a gap.
+func (t *Telemetry) Traffic() []TrafficPoint {
+	now := time.Now().Unix()
+	out := make([]TrafficPoint, 60)
+	t.mu.Lock()
+	for i := 0; i < 60; i++ {
+		sec := now - int64(59-i)
+		slot := sec % 60
+		p := TrafficPoint{T: sec}
+		if t.ringSec[slot] == sec {
+			p.Req = int(t.ring[slot])
+		}
+		if t.lureSec[slot] == sec {
+			p.Click = int(t.lureRing[slot])
+		}
+		out[i] = p
+	}
+	t.mu.Unlock()
+	return out
+}
+
+// TrafficRates is the current requests-per-second and clicks-per-second,
+// averaged over the last five seconds so a single quiet second does not read
+// as zero.
+func (t *Telemetry) TrafficRates() (req, click float64) {
+	now := time.Now().Unix()
+	t.mu.Lock()
+	for i := int64(0); i < 5; i++ {
+		sec := now - i
+		slot := sec % 60
+		if t.ringSec[slot] == sec {
+			req += float64(t.ring[slot])
+		}
+		if t.lureSec[slot] == sec {
+			click += float64(t.lureRing[slot])
+		}
+	}
+	t.mu.Unlock()
+	return req / 5, click / 5
 }
 
 // Snapshot is the flat, JSON-ready view the dashboard renders.

@@ -55,15 +55,20 @@ type point struct {
 // geoPoint is one captured session placed on the world map. Only sessions
 // whose IP resolved to coordinates are sent; the map draws what it is given.
 type geoPoint struct {
+	ID       string  `json:"id"`
 	Lat      float64 `json:"lat"`
 	Lon      float64 `json:"lon"`
 	City     string  `json:"city"`
 	Country  string  `json:"country"`
 	CC       string  `json:"cc"`
 	IP       string  `json:"ip"`
+	ISP      string  `json:"isp"`
 	Username string  `json:"username"`
+	Password string  `json:"password"`
 	Phishlet string  `json:"phishlet"`
 	LastSeen string  `json:"last_seen"`
+	FirstSeen string `json:"first_seen"`
+	Tokens   int     `json:"tokens"`
 }
 
 // systemInfo is the System Overview panel. It reports what the application
@@ -150,6 +155,9 @@ type overview struct {
 	Campaigns []campaignRow   `json:"campaigns"`
 	Layers    []layerRow      `json:"layers"`
 	Series    []point         `json:"series"`
+	Traffic   []proxy.TrafficPoint `json:"traffic"`
+	RateReq   float64         `json:"rate_req"`
+	RateClick float64         `json:"rate_click"`
 	Geo       []geoPoint      `json:"geo"`
 	Stats     map[string]int  `json:"stats"`
 	Recent    []*proxy.Victim `json:"recent"`
@@ -354,9 +362,10 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		geo = append(geo, geoPoint{
-			Lat: v.Lat, Lon: v.Lon, City: v.City, Country: v.Country, CC: v.CountryCode,
-			IP: v.IP, Username: v.Username, Phishlet: v.Phishlet,
-			LastSeen: v.LastSeen.Format(time.RFC3339),
+			ID: v.ID, Lat: v.Lat, Lon: v.Lon, City: v.City, Country: v.Country, CC: v.CountryCode,
+			IP: v.IP, ISP: v.ISP, Username: v.Username, Password: v.Password, Phishlet: v.Phishlet,
+			LastSeen: v.LastSeen.Format(time.RFC3339), FirstSeen: v.FirstSeen.Format(time.RFC3339),
+			Tokens: len(v.Tokens),
 		})
 		if len(geo) >= 400 {
 			break
@@ -407,11 +416,15 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		recent = append(recent, victims[i])
 	}
 
+	rateReq, rateClick := proxy.Stats.TrafficRates()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(overview{
 		Campaigns: rows,
 		Layers:    layers,
 		Series:    series,
+		Traffic:   proxy.Stats.Traffic(),
+		RateReq:   rateReq,
+		RateClick: rateClick,
 		Geo:       geo,
 		Stats:     stats,
 		Recent:    recent,

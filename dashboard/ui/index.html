@@ -2438,17 +2438,19 @@ function analyticsMap(geo) {
   pts.forEach((g, i) => {
     const [x, y] = xy(g.lat, g.lon);
     if (!isFinite(x) || !isFinite(y)) return;
-    const tip = esc((g.city ? g.city + ", " : "") + (g.country || "")) + (g.ip ? " \u00b7 " + esc(ipOnly(g.ip)) : "") + (g.username ? " \u00b7 " + esc(g.username) : "");
     if (i === 0) {
-      dots += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="26" fill="#14b8a6" opacity="0.16"><animate attributeName="r" values="14;30;14" dur="2.6s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.3;0.06;0.3" dur="2.6s" repeatCount="indefinite"/></circle>' +
-        '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="11" fill="#14b8a6" opacity="0.3"/>' +
-        '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4.6" fill="#5eead4" stroke="#0b0b10" stroke-width="1.6"><title>' + tip + "</title></circle>";
+      dots += '<g class="map-dot" data-i="' + i + '" style="cursor:pointer">' +
+        '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="24" fill="#14b8a6" opacity="0.16"><animate attributeName="r" values="14;28;14" dur="2.6s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.3;0.06;0.3" dur="2.6s" repeatCount="indefinite"/></circle>' +
+        '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="11" fill="#14b8a6" opacity="0.28"/>' +
+        '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4.6" fill="#5eead4" stroke="#0b0b10" stroke-width="1.6"/></g>';
     } else {
-      dots += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3" fill="#e5e7eb" opacity="0.85"><title>' + tip + "</title></circle>";
+      dots += '<g class="map-dot" data-i="' + i + '" style="cursor:pointer">' +
+        '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="9" fill="transparent"/>' +
+        '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3" fill="#e5e7eb" opacity="0.85"/></g>';
     }
   });
   return (
-    '<svg viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="xMidYMid meet" class="w-full h-full select-none">' +
+    '<svg id="mapSvg" viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="xMidYMid meet" class="w-full h-full select-none">' +
       "<defs>" +
         '<radialGradient id="mapGlow" cx="50%" cy="50%" r="70%"><stop offset="0%" stop-color="#1b2a33" stop-opacity="0.55"/><stop offset="100%" stop-color="#0b0b10" stop-opacity="0"/></radialGradient>' +
       "</defs>" +
@@ -2459,41 +2461,40 @@ function analyticsMap(geo) {
   );
 }
 
-function analyticsChart(series) {
-  const w = 680, h = 215, padL = 44, padR = 16, padT = 14, padB = 30;
+// analyticsChart draws the live traffic graph: the trailing 60 seconds of
+// requests (teal) and lure clicks (red), with dashed grid lines and a hover
+// crosshair. It is transparent so it sits directly over the map.
+function analyticsChart(traffic) {
+  const w = 680, h = 150, padL = 36, padR = 8, padT = 10, padB = 16;
   const plotW = w - padL - padR, plotH = h - padT - padB;
-  if (!series || !series.length) return '<div class="h-[210px] flex items-center justify-center text-[#6b7280] text-[12.5px]">No captures in this window yet.</div>';
+  const pts = traffic || [];
+  if (!pts.length) return '<div class="h-full flex items-center justify-center text-[#6b7280] text-[12px]">Waiting for traffic\u2026</div>';
 
   let peak = 1;
-  series.forEach((p) => { peak = Math.max(peak, p.captured, p.unique); });
+  pts.forEach((p) => { peak = Math.max(peak, p.req, p.click); });
   const { top: maxY, step } = niceMax(peak);
 
-  const xAt = (i) => padL + (series.length === 1 ? plotW / 2 : (i / (series.length - 1)) * plotW);
+  const xAt = (i) => padL + (pts.length === 1 ? plotW / 2 : (i / (pts.length - 1)) * plotW);
   const yAt = (v) => padT + plotH - (Math.min(v, maxY) / maxY) * plotH;
+  const lineOf = (key) => pts.map((p, i) => xAt(i).toFixed(1) + "," + yAt(p[key]).toFixed(1)).join(" ");
+  const areaOf = (key) => xAt(0).toFixed(1) + "," + (padT + plotH) + " " + lineOf(key) + " " + xAt(pts.length - 1).toFixed(1) + "," + (padT + plotH);
+  const ticks = [0, 1, 2, 3, 4];
 
-  const lineOf = (key) => series.map((p, i) => xAt(i).toFixed(1) + "," + yAt(p[key]).toFixed(1)).join(" ");
-  const areaOf = (key) => xAt(0).toFixed(1) + "," + (padT + plotH) + " " + lineOf(key) + " " + xAt(series.length - 1).toFixed(1) + "," + (padT + plotH);
-
-  const every = Math.max(1, Math.ceil(series.length / 8));
-
-  // Transparent overlay: no grid, no axis text, no background. Only the lines
-  // and their soft fills, drawn straight over the map.
   return (
-    '<svg viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="none" class="w-full h-full select-none">' +
+    '<svg id="trafficSvg" viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="none" class="w-full h-full select-none">' +
       "<defs>" +
-        '<linearGradient id="capGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.22"/><stop offset="100%" stop-color="#2dd4bf" stop-opacity="0"/></linearGradient>' +
-        '<linearGradient id="visGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ef233c" stop-opacity="0.18"/><stop offset="100%" stop-color="#ef233c" stop-opacity="0"/></linearGradient>' +
-        '<filter id="glowTeal" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
+        '<linearGradient id="capGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.24"/><stop offset="100%" stop-color="#2dd4bf" stop-opacity="0"/></linearGradient>' +
+        '<filter id="glowTeal" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1.8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
       "</defs>" +
-      '<polygon points="' + areaOf("captured") + '" fill="url(#capGrad)"/>' +
-      '<polygon points="' + areaOf("unique") + '" fill="url(#visGrad)"/>' +
-      '<polyline points="' + lineOf("unique") + '" fill="none" stroke="#ef233c" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" opacity="0.8"/>' +
-      '<polyline points="' + lineOf("captured") + '" fill="none" stroke="#2dd4bf" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" filter="url(#glowTeal)"/>' +
-      series.map((p, i) => {
-        if (i % every !== 0 && i !== series.length - 1) return "";
-        return '<circle cx="' + xAt(i) + '" cy="' + yAt(p.captured) + '" r="2.2" fill="#5eead4" opacity="0.9">' +
-          "<title>" + esc(p.label) + ": " + p.captured + " captured / " + p.unique + " unique</title></circle>";
+      ticks.map((t) => {
+        const y = padT + plotH - (t / 4) * plotH;
+        const val = Math.round(step * t);
+        return '<line x1="' + padL + '" y1="' + y + '" x2="' + (w - padR) + '" y2="' + y + '" stroke="#2a2a36" stroke-width="1" stroke-dasharray="' + (t === 0 ? "0" : "3 4") + '"/>' +
+          '<text x="' + (padL - 6) + '" y="' + (y + 3.5) + '" text-anchor="end" fill="#6b7280" font-size="9.5" font-family="Inter, sans-serif">' + val + "</text>";
       }).join("") +
+      '<polygon points="' + areaOf("req") + '" fill="url(#capGrad)"/>' +
+      '<polyline points="' + lineOf("click") + '" fill="none" stroke="#ef233c" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 3" opacity="0.9"/>' +
+      '<polyline points="' + lineOf("req") + '" fill="none" stroke="#2dd4bf" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" filter="url(#glowTeal)"/>' +
     "</svg>"
   );
 }
@@ -2554,14 +2555,19 @@ RENDERERS.dashboard = async () => {
           ["24h", "7d", "30d"].map((r) => '<option value="' + r + '"' + (DB.range === r ? " selected" : "") + ">" + ({ "24h": "Last 24 Hours", "7d": "Last 7 Days", "30d": "Last 30 Days" }[r]) + "</option>").join("") +
         "</select>" +
       "</div>" +
-      '<div class="relative w-full flex-1 min-h-[300px] rounded-xl bg-[#0b0b10] border border-[#1a1a22] overflow-hidden" id="analyticsMap">' + analyticsMap(geo) +
-        '<div class="absolute inset-x-0 bottom-0 h-[46%] pointer-events-auto" id="analyticsChart">' + analyticsChart(o.series) + "</div>" +
-        '<div class="absolute left-3 bottom-2 flex items-center gap-4 text-[11px] text-[#9ca3af] pointer-events-none">' +
-          '<span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#5eead4] shadow-[0_0_8px_#14b8a6]"></span>Latest session</span>' +
-          '<span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#e5e7eb]"></span>Earlier sessions</span>' +
-          '<span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#2dd4bf] shadow-[0_0_8px_#2dd4bf]"></span>Captured</span>' +
-          '<span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#ef233c] shadow-[0_0_8px_#ef233c]"></span>Unique</span>' +
+      '<div class="relative w-full flex-1 min-h-[360px] rounded-xl bg-[#0b0b10] border border-[#1a1a22] overflow-hidden" id="analyticsMap">' + analyticsMap(geo) +
+        '<div class="absolute inset-x-0 bottom-0 h-[42%] min-h-[150px] pointer-events-none" id="analyticsChart">' +
+          '<div class="absolute inset-x-0 top-0 flex items-center justify-between px-3 pt-1.5 pointer-events-none">' +
+            '<span class="text-[11.5px] font-semibold text-[#d1d5db]">Current traffic (req/s)</span>' +
+            '<span class="flex items-center gap-3 text-[11px] font-mono-code">' +
+              '<span class="flex items-center gap-1 text-[#2dd4bf]"><svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 4v16M6 14l6 6 6-6"/></svg><span id="rateReq">' + (o.rate_req || 0).toFixed(1) + "</span> req/s</span>" +
+              '<span class="flex items-center gap-1 text-[#ef233c]"><svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 20V4M6 10l6-6 6 6"/></svg><span id="rateClick">' + (o.rate_click || 0).toFixed(1) + "</span> click/s</span>" +
+            "</span>" +
+          "</div>" +
+          '<div class="absolute inset-x-0 bottom-0 top-[22px] pointer-events-auto" id="trafficChart">' + analyticsChart(o.traffic) + "</div>" +
         "</div>" +
+        '<div id="mapTip" class="pointer-events-none absolute z-30 hidden -translate-x-1/2 -translate-y-[calc(100%+10px)] rounded-lg bg-[#0b0b10]/92 border border-[#2a2a36] px-2.5 py-1.5 text-[11.5px] font-semibold text-white whitespace-nowrap shadow-xl"></div>' +
+        '<div id="mapPop" class="hidden absolute z-40 w-[250px] -translate-x-1/2 rounded-xl bg-[#0d0d13]/88 backdrop-blur-md border border-[#2a2a36] p-3 shadow-2xl"></div>' +
       "</div>" +
     "</div>";
 
@@ -2728,21 +2734,22 @@ RENDERERS.dashboard = async () => {
   );
 };
 
-// attachChartHover makes the analytics chart answer the pointer: a crosshair
-// snaps to the nearest bucket and a tooltip carries both series for that hour.
-function attachChartHover(series) {
-  const host = $("analyticsChart");
-  if (!host || !series || !series.length) return;
+// attachTrafficHover wires the live traffic graph: a crosshair snaps to the
+// nearest second and a tooltip shows requests and clicks for that second.
+function attachTrafficHover() {
+  const host = $("trafficChart");
+  if (!host) return;
   const svg = host.querySelector("svg");
   if (!svg) return;
+  const pts = (DB.overview && DB.overview.traffic) || [];
+  if (!pts.length) return;
 
-  const VB_W = 680, VB_H = 215, padL = 44, padR = 16, padT = 14, padB = 30;
+  const VB_W = 680, VB_H = 150, padL = 36, padR = 8, padT = 10, padB = 16;
   const plotW = VB_W - padL - padR, plotH = VB_H - padT - padB;
-
   let peak = 1;
-  series.forEach((p) => { peak = Math.max(peak, p.captured, p.unique); });
+  pts.forEach((p) => { peak = Math.max(peak, p.req, p.click); });
   const { top: maxY } = niceMax(peak);
-  const xAt = (i) => padL + (series.length === 1 ? plotW / 2 : (i / (series.length - 1)) * plotW);
+  const xAt = (i) => padL + (pts.length === 1 ? plotW / 2 : (i / (pts.length - 1)) * plotW);
   const yAt = (v) => padT + plotH - (Math.min(v, maxY) / maxY) * plotH;
 
   const ns = "http://www.w3.org/2000/svg";
@@ -2754,28 +2761,27 @@ function attachChartHover(series) {
   svg.appendChild(line);
 
   const dotA = document.createElementNS(ns, "circle");
-  dotA.setAttribute("r", "4.5");
-  dotA.setAttribute("fill", "#ff3b54");
+  dotA.setAttribute("r", "4");
+  dotA.setAttribute("fill", "#2dd4bf");
   dotA.setAttribute("stroke", "#0b0b0f");
-  dotA.setAttribute("stroke-width", "1.6");
+  dotA.setAttribute("stroke-width", "1.5");
   dotA.setAttribute("visibility", "hidden");
   svg.appendChild(dotA);
 
   const dotB = document.createElementNS(ns, "circle");
-  dotB.setAttribute("r", "4.5");
-  dotB.setAttribute("fill", "#3b82f6");
+  dotB.setAttribute("r", "4");
+  dotB.setAttribute("fill", "#ef233c");
   dotB.setAttribute("stroke", "#0b0b0f");
-  dotB.setAttribute("stroke-width", "1.6");
+  dotB.setAttribute("stroke-width", "1.5");
   dotB.setAttribute("visibility", "hidden");
   svg.appendChild(dotB);
 
   const tip = document.createElement("div");
-  tip.className = "pointer-events-none absolute z-30 hidden rounded-lg bg-[#0b0b0f]/95 border border-[#33333f] px-2.5 py-1.5 text-[11.5px] shadow-xl";
-  tip.style.transform = "translate(-50%, 4px)";
+  tip.className = "pointer-events-none absolute z-30 hidden rounded-lg bg-[#0b0b0f]/95 border border-[#33333f] px-2.5 py-1.5 text-[11px] shadow-xl";
+  tip.style.transform = "translate(-50%, -100%)";
   host.appendChild(tip);
 
   const pt = svg.createSVGPoint();
-
   const leave = () => {
     line.setAttribute("visibility", "hidden");
     dotA.setAttribute("visibility", "hidden");
@@ -2786,35 +2792,129 @@ function attachChartHover(series) {
   svg.addEventListener("mousemove", (ev) => {
     const m = svg.getScreenCTM();
     if (!m) return;
-    pt.x = ev.clientX;
-    pt.y = ev.clientY;
-    const p = pt.matrixTransform(m.inverse());
-    if (p.x < padL - 6 || p.x > VB_W - padR + 6) { leave(); return; }
-
-    const i = Math.max(0, Math.min(series.length - 1,
-      Math.round(((p.x - padL) / plotW) * (series.length - 1))));
-    const d = series[i];
+    pt.x = ev.clientX; pt.y = ev.clientY;
+    const q = pt.matrixTransform(m.inverse());
+    if (q.x < padL - 6 || q.x > VB_W - padR + 6) { leave(); return; }
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round(((q.x - padL) / plotW) * (pts.length - 1))));
+    const d = pts[i];
     const x = xAt(i);
-
     line.setAttribute("x1", x); line.setAttribute("x2", x);
     line.setAttribute("y1", padT); line.setAttribute("y2", padT + plotH);
     line.setAttribute("visibility", "visible");
-    dotA.setAttribute("cx", x); dotA.setAttribute("cy", yAt(d.captured)); dotA.setAttribute("visibility", "visible");
-    dotB.setAttribute("cx", x); dotB.setAttribute("cy", yAt(d.unique)); dotB.setAttribute("visibility", "visible");
-
+    dotA.setAttribute("cx", x); dotA.setAttribute("cy", yAt(d.req)); dotA.setAttribute("visibility", "visible");
+    dotB.setAttribute("cx", x); dotB.setAttribute("cy", yAt(d.click)); dotB.setAttribute("visibility", "visible");
+    const ago = pts.length - 1 - i;
     tip.innerHTML =
-      '<div class="font-semibold text-white mb-1">' + esc(d.label) + "</div>" +
-      '<div class="flex items-center gap-1.5 text-gray-200"><span class="w-2 h-2 rounded-full bg-[#ef233c]"></span>' + d.captured + " captured</div>" +
-      '<div class="flex items-center gap-1.5 text-gray-200"><span class="w-2 h-2 rounded-full bg-[#2563eb]"></span>' + d.unique + " unique</div>";
-
-    const hostBox = host.getBoundingClientRect();
-    const screenX = m.a * x + m.e;
-    tip.style.left = Math.max(70, Math.min(hostBox.width - 70, screenX - hostBox.left)) + "px";
-    tip.style.top = "4px";
+      '<div class="font-semibold text-white mb-0.5">' + (ago === 0 ? "now" : ago + "s ago") + "</div>" +
+      '<div class="flex items-center gap-1.5 text-gray-200"><span class="w-2 h-2 rounded-full bg-[#2dd4bf]"></span>' + d.req + " requests</div>" +
+      '<div class="flex items-center gap-1.5 text-gray-200"><span class="w-2 h-2 rounded-full bg-[#ef233c]"></span>' + d.click + " clicks</div>";
+    const box = host.getBoundingClientRect();
+    const sx = m.a * x + m.e;
+    tip.style.left = Math.max(60, Math.min(box.width - 60, sx - box.left)) + "px";
+    tip.style.top = "6px";
     tip.classList.remove("hidden");
   });
-
   svg.addEventListener("mouseleave", leave);
+}
+
+// attachMapHover wires the world map: hovering a dot shows a flag + country
+// label; clicking opens a translucent card with that victim's details.
+function attachMapHover() {
+  const host = $("analyticsMap");
+  if (!host) return;
+  const svg = $("mapSvg");
+  const tip = $("mapTip");
+  const pop = $("mapPop");
+  const geo = (DB.overview && DB.overview.geo) || [];
+  if (!svg || !tip || !pop) return;
+
+  const VB_W = 1000, VB_H = 500;
+  const place = (el, cx, cy) => {
+    const box = host.getBoundingClientRect();
+    const m = svg.getScreenCTM();
+    if (!m) return;
+    const sx = m.a * cx + m.e - box.left;
+    const sy = m.d * cy + m.f - box.top;
+    const half = el === pop ? 130 : 90;
+    el.style.left = Math.max(half, Math.min(box.width - half, sx)) + "px";
+    el.style.top = Math.max(60, Math.min(box.height - 10, sy)) + "px";
+  };
+
+  svg.querySelectorAll(".map-dot").forEach((g) => {
+    const i = Number(g.dataset.i);
+    const d = geo[i];
+    if (!d) return;
+    const cx = Number(g.querySelector("circle").getAttribute("cx"));
+    const cy = Number(g.querySelector("circle").getAttribute("cy"));
+
+    g.addEventListener("mouseenter", () => {
+      tip.innerHTML = flagOf(d.cc) + " " + esc(d.country || "Unknown") + (d.city ? ' <span class="text-[#9ca3af] font-normal">\u00b7 ' + esc(d.city) + "</span>" : "");
+      place(tip, cx, cy);
+      tip.classList.remove("hidden");
+    });
+    g.addEventListener("mouseleave", () => tip.classList.add("hidden"));
+
+    g.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const rows = [
+        ["Email", d.username || "\u2014"],
+        ["IP", ipOnly(d.ip) || "\u2014"],
+        ["Location", [d.city, d.country].filter(Boolean).join(", ") || "\u2014"],
+        ["ISP", d.isp || "\u2014"],
+        ["Cookies", String(d.tokens || 0)],
+        ["Last seen", d.last_seen ? new Date(d.last_seen).toLocaleString() : "\u2014"],
+      ];
+      pop.innerHTML =
+        '<div class="flex items-center gap-2 mb-2">' +
+          '<span class="text-[16px] leading-none">' + flagOf(d.cc) + "</span>" +
+          '<span class="text-[12.5px] font-bold text-white truncate flex-1">' + esc(d.username || d.city || "Session") + "</span>" +
+          '<button type="button" class="map-pop-x text-[#9ca3af] hover:text-white text-[14px] leading-none">\u00d7</button>' +
+        "</div>" +
+        rows.map(([k, v]) =>
+          '<div class="flex items-start justify-between gap-2 py-1 border-b border-white/[0.06] last:border-0">' +
+            '<span class="text-[10.5px] uppercase tracking-wide text-[#6b7280] shrink-0">' + k + "</span>" +
+            '<span class="text-[11.5px] text-white text-right break-all font-mono-code">' + esc(v) + "</span>" +
+          "</div>").join("") +
+        '<button type="button" class="map-pop-open mt-2 w-full h-[28px] rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[11.5px] font-semibold">Open session</button>';
+      place(pop, cx, cy);
+      pop.classList.remove("hidden");
+      pop.querySelector(".map-pop-x").addEventListener("click", () => pop.classList.add("hidden"));
+      pop.querySelector(".map-pop-open").addEventListener("click", () => { pop.classList.add("hidden"); inspectVictim(d.id); });
+    });
+  });
+
+  svg.addEventListener("click", () => pop.classList.add("hidden"));
+}
+
+// patchLiveAnalytics repaints the live traffic graph and map dots in place on
+// each poll tick, so the graph moves in real time without repainting the page.
+function patchLiveAnalytics() {
+  const o = DB.overview;
+  if (!o || DB.page !== "dashboard") return;
+  const host = $("trafficChart");
+  if (host) {
+    host.innerHTML = analyticsChart(o.traffic);
+    attachTrafficHover();
+  }
+  const rq = $("rateReq"), rc = $("rateClick");
+  if (rq) rq.textContent = (o.rate_req || 0).toFixed(1);
+  if (rc) rc.textContent = (o.rate_click || 0).toFixed(1);
+
+  // Map dots: redraw only when the located-session set changed.
+  const geo = o.geo || [];
+  const sig = geo.map((g) => g.id).join(",");
+  const mapHost = $("analyticsMap");
+  if (mapHost && mapHost.dataset.geoSig !== sig) {
+    mapHost.dataset.geoSig = sig;
+    const old = $("mapSvg");
+    if (old) {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = analyticsMap(geo);
+      const fresh = tmp.querySelector("svg");
+      if (fresh) old.replaceWith(fresh);
+      attachMapHover();
+    }
+  }
 }
 
 RENDERERS.after.dashboard = () => {
@@ -2822,7 +2922,8 @@ RENDERERS.after.dashboard = () => {
   main().querySelectorAll("[data-inspect]").forEach((r) => r.addEventListener("click", () => inspectVictim(r.dataset.inspect)));
   const sel = $("rangeSel");
   if (sel) sel.addEventListener("change", async () => { DB.range = sel.value; await renderCurrentView(); });
-  attachChartHover(DB.chartSeries);
+  attachTrafficHover();
+  attachMapHover();
 };
 
 /* ── fishlets ──────────────────────────────────────────────── */
@@ -4903,6 +5004,7 @@ async function pollLoop() {
     await loadOverview();
     paintChrome();
     patchKpis();
+    patchLiveAnalytics();
     const page = DB.page;
     const load = PAGE_LOADER[page];
     if (load) {
