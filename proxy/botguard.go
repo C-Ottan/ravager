@@ -907,7 +907,7 @@ func (e *Engine) botBlocked(r *http.Request) bool {
 		return true
 	}
 	if botguard.isBlocked(fp) {
-		if e.knowsLurePath(r.URL.Path) {
+		if e.knowsLurePath(stripPort(r.Host), r.URL.Path) {
 			botguard.noteLureHit(fp)
 		}
 		botguard.observe(fp, ip, ua, "", false)
@@ -921,13 +921,13 @@ func (e *Engine) botBlocked(r *http.Request) bool {
 	return false
 }
 
-// knowsLurePath reports whether p is a live lure path for this campaign. A
-// blocked fingerprint that carries it clicked a real link.
-func (e *Engine) knowsLurePath(p string) bool {
+// knowsLurePath reports whether p is a live lure path for this campaign on
+// host. A blocked fingerprint that carries it clicked a real link.
+func (e *Engine) knowsLurePath(host, p string) bool {
 	if !e.lureGateEnabled() {
 		return false
 	}
-	if e.lures != nil && e.lures.HasPath(e.phishlet, p) {
+	if e.lures != nil && e.lures.HasPath(e.phishlet, host, p, e.domain, e.landingSub) {
 		return true
 	}
 	for _, re := range e.staticLures {

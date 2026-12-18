@@ -337,17 +337,37 @@ func (ls *LureStore) List() []*Lure {
 	return out
 }
 
-// Match returns the lure for phishlet whose path equals p, or nil. A lure
-// created for one campaign never opens the gate for another: with several
-// phishlets live, an O365 lure path must not clear a GSuite engine. Lures saved
-// before the phishlet field existed carry an empty name and still match any
-// campaign. Matching lures record a hit. Paused lures still match so the
-// operator can see traffic while paused.
-func (ls *LureStore) Match(phishlet, p string) *Lure {
+// hostFor is the public host a lure's link is built on: sub.phish-domain when
+// the lure names a subdomain, otherwise the campaign's landing host.
+func (l *Lure) hostFor(domain, landingSub string) string {
+	sub := l.Sub
+	if sub == "" {
+		sub = landingSub
+	}
+	if sub == "" {
+		return domain
+	}
+	return sub + "." + domain
+}
+
+// Match returns the lure for phishlet whose public host is host and whose path
+// equals p, or nil. The host is part of the match because a lure is an entry
+// point on one host: a lure /login on login.phish-domain must not swallow the
+// upstream's own redirect to www.phish-domain/login, which is a real page on
+// another host. A lure created for one campaign never opens the gate for
+// another: with several phishlets live, an O365 lure path must not clear a
+// GSuite engine. Lures saved before the phishlet field existed carry an empty
+// name and still match any campaign. Matching lures record a hit. Paused lures
+// still match so the operator can see traffic while paused.
+func (ls *LureStore) Match(phishlet, host, p, domain, landingSub string) *Lure {
+	host = strings.ToLower(strings.TrimSpace(host))
 	ls.mu.RLock()
 	var hit *Lure
 	for _, l := range ls.items {
 		if l.Phishlet != "" && l.Phishlet != phishlet {
+			continue
+		}
+		if l.hostFor(domain, landingSub) != host {
 			continue
 		}
 		if l.re != nil && l.re.MatchString(p) {
@@ -382,14 +402,18 @@ func (ls *LureStore) LenFor(phishlet string) int {
 	return n
 }
 
-// HasPath reports whether p is a live lure path for phishlet, without
+// HasPath reports whether p is a live lure path for phishlet on host, without
 // recording a hit. Used to tell a blocked fingerprint that knew the lure path
 // (a real visitor) from one that was guessing.
-func (ls *LureStore) HasPath(phishlet, p string) bool {
+func (ls *LureStore) HasPath(phishlet, host, p, domain, landingSub string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
 	ls.mu.RLock()
 	defer ls.mu.RUnlock()
 	for _, l := range ls.items {
 		if l.Phishlet != "" && l.Phishlet != phishlet {
+			continue
+		}
+		if l.hostFor(domain, landingSub) != host {
 			continue
 		}
 		if l.re != nil && l.re.MatchString(p) && l.Active(time.Now()) {

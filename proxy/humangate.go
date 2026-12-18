@@ -293,7 +293,7 @@ func (e *Engine) handleHumanGate(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if e.lures != nil {
-		if l := e.lures.Match(e.phishlet, r.URL.Path); l != nil && l.Gate != "" {
+		if l := e.lures.Match(e.phishlet, stripPort(r.Host), r.URL.Path, e.domain, e.landingSub); l != nil && l.Gate != "" {
 			e.serveSpoof(w, r)
 			return true
 		}

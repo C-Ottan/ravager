@@ -116,3 +116,40 @@ func TestAddBatchRejectsBadCountAndSub(t *testing.T) {
 		t.Fatal("invalid subdomain accepted")
 	}
 }
+
+// A lure is an entry point on one host. A lure /login on the landing host must
+// not swallow the upstream's own redirect to www.phish-domain/login: that is a
+// real page on another host, and rewriting it to / lands the visitor on the
+// office.com root (which 301s to m365.cloud.microsoft) instead of the sign-in
+// page.
+func TestLureMatchIsHostScoped(t *testing.T) {
+	ls := NewLureStore("")
+	if _, err := ls.AddWithSub("t", "", "/login", ""); err != nil {
+		t.Fatal(err)
+	}
+	cm := NewConfigManager()
+	if err := cm.loadFromBytes([]byte(`{"name":"t","phish_domain":"t.local",` + baseHosts + `}`)); err != nil {
+		t.Fatalf("load phishlet: %v", err)
+	}
+	e, err := NewEngine(cm, NewDataStore("", nil), ls)
+	if err != nil {
+		t.Fatalf("engine: %v", err)
+	}
+
+	landing := httptest.NewRequest(http.MethodGet, "https://login.t.local/login", nil)
+	landing.AddCookie(&http.Cookie{Name: cookieClear, Value: "1"})
+	ok, viaLure := e.authorized(landing)
+	if !ok || !viaLure {
+		t.Fatalf("landing lure: ok=%v viaLure=%v, want true/true", ok, viaLure)
+	}
+
+	other := httptest.NewRequest(http.MethodGet, "https://www.t.local/login", nil)
+	other.AddCookie(&http.Cookie{Name: cookieClear, Value: "1"})
+	ok, viaLure = e.authorized(other)
+	if !ok {
+		t.Fatal("www host should pass on the clearance cookie")
+	}
+	if viaLure {
+		t.Fatal("www host matched the landing lure; its real /login path would be rewritten to /")
+	}
+}

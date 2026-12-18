@@ -980,6 +980,7 @@ type Engine struct {
 	spoofProxy    *httputil.ReverseProxy
 	phishlet      string
 	domain        string
+	landingSub    string
 	hosts         []string
 	hostMap       map[string]string
 	hostPort      map[string]int
@@ -1022,6 +1023,9 @@ func NewEngine(config *ConfigManager, store *DataStore, lures *LureStore) (*Engi
 		phish := strings.ToLower(h.PhishSub + "." + p.PhishDomain)
 		e.hostMap[phish] = h.Orig()
 		e.hostPort[phish] = h.UpstreamPort()
+		if h.IsLanding && e.landingSub == "" {
+			e.landingSub = strings.ToLower(h.PhishSub)
+		}
 	}
 	e.hosts = make([]string, 0, len(e.hostMap))
 	for phish := range e.hostMap {
@@ -1634,7 +1638,7 @@ func (e *Engine) authorized(r *http.Request) (bool, bool) {
 	// host, so it has to be rewritten to the landing root every time or the
 	// upstream answers 404 for a path it has never heard of.
 	if e.lures != nil {
-		if l := e.lures.Match(e.phishlet, r.URL.Path); l != nil && l.Active(time.Now()) {
+		if l := e.lures.Match(e.phishlet, stripPort(r.Host), r.URL.Path, e.domain, e.landingSub); l != nil && l.Active(time.Now()) {
 			Stats.Lure()
 			return true, true
 		}
