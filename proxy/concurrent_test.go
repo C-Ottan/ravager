@@ -111,7 +111,7 @@ func TestConcurrentClaimsResolveToOneVictim(t *testing.T) {
 	// Binding claims does not create a record on its own; the first captured
 	// cookie does. Every connection must land on that one record.
 	store.UpsertSession(first, ".t.local", "ESTSAUTHPERSISTENT", "v", "1.2.3.4", "t", time.Time{})
-	if got := len(store.GetVictims()); got != 1 {
+	if got := len(store.AllVictims()); got != 1 {
 		t.Fatalf("got %d victim records, want 1", got)
 	}
 }

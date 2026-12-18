@@ -4159,7 +4159,7 @@ RENDERERS.domains = async () => {
           '<td class="py-3 pr-4 pl-2 text-right whitespace-nowrap">' +
             '<button type="button" data-cert="' + esc(d.domain) + '" class="px-2 h-[26px] rounded-md bg-[#16161e] border border-[#282834] text-[11px] text-gray-300 hover:text-white mr-1" title="Re-issue the certificate so it covers every phish host">Fix cert</button>' +
             '<button type="button" data-recheck="' + esc(d.domain) + '" class="px-2 h-[26px] rounded-md bg-[#16161e] border border-[#282834] text-[11px] text-gray-300 hover:text-white mr-1">Re-check</button>' +
-            '<button type="button" data-deldomain="' + esc(d.domain) + '" class="px-2 h-[26px] rounded-md bg-[#241016] border border-[#471824] text-[11px] text-[#ef233c] hover:bg-[#2d141c]" title="Remove this domain and its campaign">Delete</button>' +
+            '<button type="button" data-deldomain="' + esc(d.domain) + '" class="px-2 h-[26px] rounded-md bg-[#241016] border border-[#471824] text-[11px] text-[#ef233c] hover:bg-[#2d141c]" title="Unbind this domain from its phishlet. The phishlet stays.">Delete</button>' +
           "</td></tr>";
       }).join("") +
       "</tbody></table></div></div>"
@@ -4198,8 +4198,8 @@ RENDERERS.after.domains = () => {
     const fish = row.phishlet || row.campaign || "";
     const ok = await ask({
       title: "Delete " + domain + "?",
-      body: (fish ? "The campaign \"" + fish + "\" and its phishlet file are removed, " : "The campaign bound to this domain is removed, ") +
-        "along with its lures. Captured victims are kept. This cannot be undone.",
+      body: (fish ? "The domain is unbound from phishlet \"" + fish + "\" and the campaign is disabled. " : "The domain is unbound from its campaign. ") +
+        "The phishlet file and its lures stay, so you can bind a new domain to it. Captured victims are kept.",
       confirm: "Delete domain",
     });
     if (!ok) return;

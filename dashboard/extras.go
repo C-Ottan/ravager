@@ -592,10 +592,10 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(rows)
 }
 
-// handleDomainCheck re-runs the checks for one domain, bypassing the cache.
-// handleDomainDelete retires a domain: the campaign bound to it is removed,
-// its phishlet file and lures go with it, and the engine set is rebuilt so
-// nothing keeps serving the dead name.
+// handleDomainDelete unbinds a domain: the campaign loses its domain and is
+// disabled, and the engine set is rebuilt so nothing keeps serving the dead
+// name. The phishlet file and its lures stay on disk, so the same phishlet can
+// be bound to a new domain later without re-uploading it.
 func (s *Server) handleDomainDelete(w http.ResponseWriter, r *http.Request) {
 	domain := strings.ToLower(strings.TrimSpace(r.PathValue("domain")))
 	if domain == "" {
@@ -607,11 +607,10 @@ func (s *Server) handleDomainDelete(w http.ResponseWriter, r *http.Request) {
 		if strings.ToLower(strings.TrimSpace(c.Domain)) != domain {
 			continue
 		}
-		if err := s.mgr.RemoveCampaign(c.Name()); err != nil {
+		if err := s.mgr.UnbindDomain(c.Name()); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		s.lures.DeleteFor(c.Name())
 		removed = append(removed, c.Name())
 	}
 	reportMu.Lock()
@@ -621,6 +620,7 @@ func (s *Server) handleDomainDelete(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"ok": true, "domain": domain, "removed": removed})
 }
 
+// handleDomainCheck re-runs the checks for one domain, bypassing the cache.
 func (s *Server) handleDomainCheck(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Domain string `json:"domain"`
@@ -654,7 +654,7 @@ func (s *Server) handleVictimsBulkDelete(w http.ResponseWriter, r *http.Request)
 	targets := req.IDs
 	if req.All {
 		targets = targets[:0]
-		for _, v := range s.store.GetVictims() {
+		for _, v := range s.store.AllVictims() {
 			targets = append(targets, v.ID)
 		}
 	}

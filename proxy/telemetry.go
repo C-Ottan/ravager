@@ -31,6 +31,10 @@ type Telemetry struct {
 	Posts      atomic.Int64 // POSTs, i.e. form submissions
 	Errors     atomic.Int64 // upstream failures
 	Visits     atomic.Int64 // arrivals with no victim cookie yet
+	// lureProc counts lure entries since this process started. LureHits is
+	// persisted all-time for the dashboard, but the health verdict compares
+	// it against per-process pass/spoof counters, so it needs its own count.
+	lureProc atomic.Int64
 
 	// ring holds per-second request counts for the trailing minute, so the
 	// panel can show a live rate instead of a lifetime average that never
@@ -53,9 +57,11 @@ func NewTelemetry() *Telemetry {
 // and lure hits are all-time totals — a dashboard that resets them every time
 // the service is restarted is lying about how many people the campaign reached.
 type persisted struct {
-	Visits   int64 `json:"visits"`
-	LureHits int64 `json:"lure_hits"`
-	Posts    int64 `json:"posts"`
+	Visits     int64 `json:"visits"`
+	LureHits   int64 `json:"lure_hits"`
+	Posts      int64 `json:"posts"`
+	Authorized int64 `json:"authorized"`
+	Spoofed    int64 `json:"spoofed"`
 }
 
 // Open points the telemetry at a state directory and restores the all-time
@@ -76,6 +82,8 @@ func (t *Telemetry) Open(dir string) {
 	t.Visits.Store(p.Visits)
 	t.LureHits.Store(p.LureHits)
 	t.Posts.Store(p.Posts)
+	t.Authorized.Store(p.Authorized)
+	t.Spoofed.Store(p.Spoofed)
 }
 
 // flush writes the all-time totals. Called on every increment of a persisted
@@ -85,9 +93,11 @@ func (t *Telemetry) flush() {
 		return
 	}
 	data, err := json.Marshal(persisted{
-		Visits:   t.Visits.Load(),
-		LureHits: t.LureHits.Load(),
-		Posts:    t.Posts.Load(),
+		Visits:     t.Visits.Load(),
+		LureHits:   t.LureHits.Load(),
+		Posts:      t.Posts.Load(),
+		Authorized: t.Authorized.Load(),
+		Spoofed:    t.Spoofed.Load(),
 	})
 	if err != nil {
 		return
@@ -109,13 +119,13 @@ func (t *Telemetry) Request() {
 	t.mu.Unlock()
 }
 
-func (t *Telemetry) Pass()  { t.Authorized.Add(1) }
-func (t *Telemetry) Spoof() { t.Spoofed.Add(1) }
+func (t *Telemetry) Pass()  { t.Authorized.Add(1); t.flush() }
+func (t *Telemetry) Spoof() { t.Spoofed.Add(1); t.flush() }
 func (t *Telemetry) Clear() { t.Clearance.Add(1) }
 func (t *Telemetry) Miss()  { t.Unmatched.Add(1) }
 func (t *Telemetry) Fail()  { t.Errors.Add(1) }
 
-func (t *Telemetry) Lure() { t.LureHits.Add(1); t.flush() }
+func (t *Telemetry) Lure() { t.LureHits.Add(1); t.lureProc.Add(1); t.flush() }
 func (t *Telemetry) Post() { t.Posts.Add(1); t.flush() }
 func (t *Telemetry) Visit() {
 	t.Visits.Add(1)
@@ -188,7 +198,7 @@ func (t *Telemetry) Snapshot() Snapshot {
 		s.PassRate = float64(passed) / float64(reqs) * 100
 		s.ErrorRate = float64(errs) / float64(reqs) * 100
 	}
-	lures := t.LureHits.Load()
+	lures := t.lureProc.Load()
 	switch {
 	case reqs == 0:
 		s.Health = "idle"

@@ -204,6 +204,22 @@ func (m *Manager) SetDomain(name, domain string) error {
 	return m.Build()
 }
 
+// UnbindDomain clears a campaign's domain and disables it, leaving the
+// phishlet file and its lures on disk so the same phishlet can be bound to a
+// new domain later without re-uploading it.
+func (m *Manager) UnbindDomain(name string) error {
+	c, ok := m.campaigns.Get(name)
+	if !ok {
+		return fmt.Errorf("unknown campaign %q", name)
+	}
+	c.Domain = ""
+	c.Enabled = false
+	if err := m.campaigns.Put(*c); err != nil {
+		return err
+	}
+	return m.Build()
+}
+
 // AddCampaign registers a phishlet file and rebuilds. The file must parse
 // before it is recorded, so a broken phishlet cannot replace a working set.
 func (m *Manager) AddCampaign(name, domain string, enabled bool) error {
