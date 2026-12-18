@@ -2581,6 +2581,7 @@ RENDERERS.dashboard = async () => {
           '<span data-live="health" title="' + esc(sy.health_reason || "") + '">' + badge(healthText, healthTone) + "</span>" +
         "</div>" +
         '<div class="text-[11.5px] text-[#9ca3af] mb-2" data-live="subline">' + esc(sy.hostname || "local machine") + " · " + n(sy.rate) + " req/min · up " + uptimeOf(o.uptime) + "</div>" +
+        (sy.health_reason ? '<div class="text-[11px] mb-2 ' + (health === "degraded" ? "text-[#ff8b9a]" : "text-[#6b7280]") + '" data-live="health_reason">' + esc(sy.health_reason) + "</div>" : "") +
         '<div class="mt-1 grid grid-cols-2 gap-x-5">' +
           infoLive("Links opened", n(sy.lure_hits), "lure_hits") +
           infoLive("Gate passed", n(sy.authorized), "authorized") +
