@@ -82,3 +82,60 @@ func TestBotguardListCounts(t *testing.T) {
 	}
 }
 
+func TestBotStoreBlockedISPBeatsHuman(t *testing.T) {
+	botguard.mu.Lock()
+	botguard.records = map[string]*botRecord{"fp1": {Hash: "fp1", Human: true, ISP: "Amazon.com"}}
+	botguard.blockedISPs = map[string]bool{}
+	botguard.mu.Unlock()
+	botguard.observe("fp1", "1.2.3.4", "ua", "", false)
+	if botguard.isBlocked("fp1") {
+		t.Fatal("Amazon is not blocked until the operator names it")
+	}
+	if n, ok := BotguardSetISP("amazon", true); !ok || n != 1 {
+		t.Fatalf("SetISP: n=%d ok=%v", n, ok)
+	}
+	if r := botguard.records["fp1"]; !r.Blocked || r.Reason != "isp" {
+		t.Fatalf("expected isp block, got %+v", r)
+	}
+	if n, _ := BotguardSetISP("amazon", false); n != 1 {
+		t.Fatalf("expected 1 unblocked, got %d", n)
+	}
+	if botguard.isBlocked("fp1") {
+		t.Fatal("removing the ISP should unblock the record")
+	}
+}
+
+func TestParseBotguardHashes(t *testing.T) {
+	tsv := "hash\tverdict\treason\thits\n" +
+		"0123456789abcdef\tblocked\tuser-agent\t4\n" +
+		"fedcba9876543210\tobserved\t\t1\n"
+	got := ParseBotguardHashes(tsv)
+	if len(got) != 2 || got[0] != "0123456789abcdef" || got[1] != "fedcba9876543210" {
+		t.Fatalf("tsv parse = %v", got)
+	}
+	js := `[{"hash":"aabbccddeeff0011","hits":3}]`
+	if got := ParseBotguardHashes(js); len(got) != 1 || got[0] != "aabbccddeeff0011" {
+		t.Fatalf("json parse = %v", got)
+	}
+	if got := ParseBotguardHashes("not a hash\n"); len(got) != 0 {
+		t.Fatalf("garbage parsed as %v", got)
+	}
+}
+
+func TestBotguardBlockHashesSkipsAlready(t *testing.T) {
+	botguard.mu.Lock()
+	botguard.records = map[string]*botRecord{}
+	botguard.mu.Unlock()
+	newly, already := BotguardBlockHashes([]string{"0123456789abcdef", "fedcba9876543210"})
+	if len(newly) != 2 || already != 0 {
+		t.Fatalf("first import: newly=%v already=%d", newly, already)
+	}
+	newly, already = BotguardBlockHashes([]string{"0123456789abcdef", "1111222233334444"})
+	if len(newly) != 1 || already != 1 {
+		t.Fatalf("second import: newly=%v already=%d", newly, already)
+	}
+	if !botguard.isBlocked("1111222233334444") {
+		t.Fatal("unknown hash should be pre-blocked")
+	}
+}
+

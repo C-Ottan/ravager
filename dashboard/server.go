@@ -134,6 +134,9 @@ func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStor
 	s.mux.HandleFunc("GET /api/botguard", s.handleBotguardList)
 	s.mux.HandleFunc("POST /api/botguard/block", s.handleBotguardBlock)
 	s.mux.HandleFunc("POST /api/botguard/clear", s.handleBotguardClearAuto)
+	s.mux.HandleFunc("GET /api/botguard/export", s.handleBotguardExport)
+	s.mux.HandleFunc("POST /api/botguard/import", s.handleBotguardImport)
+	s.mux.HandleFunc("POST /api/botguard/isp", s.handleBotguardISP)
 	s.mux.HandleFunc("GET /api/storage", s.handleStorage)
 
 	// ── login gate ──

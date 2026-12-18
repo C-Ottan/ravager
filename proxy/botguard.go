@@ -173,9 +173,15 @@ type botStore struct {
 	records map[string]*botRecord
 	path    string
 	geoBusy map[string]bool
+	ispPath string
+
+	// blockedISPs holds operator-chosen ISP patterns (lowercased). Any
+	// fingerprint whose resolved ISP contains one of them is blocked, even
+	// after it passed telemetry.
+	blockedISPs map[string]bool
 }
 
-var botguard = &botStore{records: map[string]*botRecord{}, geoBusy: map[string]bool{}}
+var botguard = &botStore{records: map[string]*botRecord{}, geoBusy: map[string]bool{}, blockedISPs: map[string]bool{}}
 
 // geoLookup resolves the ISP for a fingerprint once, in the background, and
 // feeds the result back into the auto-block rules.
@@ -213,17 +219,28 @@ func BotguardOpen(dir string) {
 	botguard.mu.Lock()
 	defer botguard.mu.Unlock()
 	botguard.path = filepath.Join(dir, "botguard.json")
-	data, err := os.ReadFile(botguard.path)
-	if err != nil {
-		return
+	if data, err := os.ReadFile(botguard.path); err == nil {
+		var list []*botRecord
+		if json.Unmarshal(data, &list) == nil {
+			for _, r := range list {
+				if r != nil && r.Hash != "" {
+					botguard.records[r.Hash] = r
+				}
+			}
+		}
 	}
-	var list []*botRecord
-	if json.Unmarshal(data, &list) != nil {
-		return
-	}
-	for _, r := range list {
-		if r != nil && r.Hash != "" {
-			botguard.records[r.Hash] = r
+	botguard.ispPath = filepath.Join(dir, "botguard-isps.json")
+	if data, err := os.ReadFile(botguard.ispPath); err == nil {
+		var list []string
+		if json.Unmarshal(data, &list) == nil {
+			if botguard.blockedISPs == nil {
+				botguard.blockedISPs = map[string]bool{}
+			}
+			for _, isp := range list {
+				if n := strings.ToLower(strings.TrimSpace(isp)); n != "" {
+					botguard.blockedISPs[n] = true
+				}
+			}
 		}
 	}
 }
@@ -281,7 +298,17 @@ func (s *botStore) observe(fp, ip, ua, reason string, autoBlock bool) {
 // judgeLocked applies the behavioural auto-block rules to a fingerprint that
 // has not been proven human and is not already blocked. Callers hold s.mu.
 func (s *botStore) judgeLocked(r *botRecord) {
-	if r == nil || r.Human || r.Blocked {
+	if r == nil || r.Blocked {
+		return
+	}
+	// An operator-blocked ISP wins over the human flag: naming an ISP means
+	// nothing from that network gets through, even a browser that passed
+	// telemetry.
+	if s.ispBlocked(r.ISP) {
+		r.Blocked, r.Auto, r.Reason = true, false, "isp"
+		return
+	}
+	if r.Human {
 		return
 	}
 	switch {
@@ -292,6 +319,38 @@ func (s *botStore) judgeLocked(r *botRecord) {
 	case r.ISP != "" && isDatacenterISP(r.ISP) && r.Hits >= 3:
 		r.Blocked, r.Auto, r.Reason = true, true, "datacenter"
 	}
+}
+
+// ispBlocked reports whether an ISP matches the operator's blocklist. Matching
+// is a case-insensitive substring, so "amazon" covers "Amazon.com" and
+// "Amazon Data Services".
+func (s *botStore) ispBlocked(isp string) bool {
+	isp = strings.ToLower(strings.TrimSpace(isp))
+	if isp == "" {
+		return false
+	}
+	for b := range s.blockedISPs {
+		if strings.Contains(isp, b) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *botStore) saveISPsLocked() {
+	if s.ispPath == "" {
+		return
+	}
+	list := make([]string, 0, len(s.blockedISPs))
+	for isp := range s.blockedISPs {
+		list = append(list, isp)
+	}
+	sort.Strings(list)
+	data, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return
+	}
+	writeFileAtomic(s.ispPath, data, 0o600)
 }
 
 // recordPath remembers a distinct request path for a fingerprint and re-runs
@@ -458,6 +517,162 @@ func BotguardSetBlocked(fp string, blocked bool) bool { return botguard.SetBlock
 
 // BotguardClearAuto removes every auto-block.
 func BotguardClearAuto() int { return botguard.ClearAuto() }
+
+// BotguardISPs returns the operator's blocked ISP patterns, sorted.
+func BotguardISPs() []string {
+	botguard.mu.RLock()
+	defer botguard.mu.RUnlock()
+	out := make([]string, 0, len(botguard.blockedISPs))
+	for isp := range botguard.blockedISPs {
+		out = append(out, isp)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// BotguardSetISP adds or removes an ISP pattern. Adding blocks every known
+// fingerprint on that network right away; removing unblocks the ones that were
+// blocked only because of the ISP rule. Returns how many records changed.
+func BotguardSetISP(isp string, blocked bool) (int, bool) {
+	isp = strings.ToLower(strings.TrimSpace(isp))
+	if isp == "" {
+		return 0, false
+	}
+	s := botguard
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.blockedISPs == nil {
+		s.blockedISPs = map[string]bool{}
+	}
+	affected := 0
+	if blocked {
+		s.blockedISPs[isp] = true
+		for _, r := range s.records {
+			if r == nil || r.Blocked || !s.ispBlocked(r.ISP) {
+				continue
+			}
+			r.Blocked, r.Auto, r.Reason = true, false, "isp"
+			affected++
+		}
+	} else {
+		delete(s.blockedISPs, isp)
+		for _, r := range s.records {
+			if r == nil || !r.Blocked || r.Reason != "isp" {
+				continue
+			}
+			r.Blocked, r.Reason = false, ""
+			s.judgeLocked(r)
+			affected++
+		}
+	}
+	s.saveISPsLocked()
+	s.saveLocked()
+	return affected, true
+}
+
+// isFingerprintHash reports whether s looks like a stored fingerprint hash
+// (hex, 16 chars from ja4Hash, but older or foreign exports may differ).
+func isFingerprintHash(s string) bool {
+	if len(s) < 8 || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseBotguardHashes extracts fingerprint hashes from an exported botguard
+// file. It accepts the TSV export, a plain list of hashes (one per line), or
+// the JSON export.
+func ParseBotguardHashes(text string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, 64)
+	add := func(h string) {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if !isFingerprintHash(h) || seen[h] {
+			return
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{") {
+		var raw any
+		if json.Unmarshal([]byte(trimmed), &raw) == nil {
+			var walk func(any)
+			walk = func(v any) {
+				switch x := v.(type) {
+				case string:
+					add(x)
+				case []any:
+					for _, e := range x {
+						walk(e)
+					}
+				case map[string]any:
+					if h, ok := x["hash"].(string); ok {
+						add(h)
+					}
+					for _, e := range x {
+						walk(e)
+					}
+				}
+			}
+			walk(raw)
+			if len(out) > 0 {
+				return out
+			}
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		field := line
+		if i := strings.IndexAny(line, "\t ,;"); i >= 0 {
+			field = line[:i]
+		}
+		if strings.EqualFold(field, "hash") {
+			continue
+		}
+		add(field)
+	}
+	return out
+}
+
+// BotguardBlockHashes blocks every hash in the list that is not blocked yet.
+// Unknown hashes are recorded as pre-blocked so they are caught the first time
+// they show up. Returns the hashes newly blocked and the count already blocked.
+func BotguardBlockHashes(hashes []string) ([]string, int) {
+	s := botguard
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	newly := make([]string, 0, len(hashes))
+	already := 0
+	for _, h := range hashes {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if !isFingerprintHash(h) {
+			continue
+		}
+		r, ok := s.records[h]
+		if !ok {
+			r = &botRecord{Hash: h, FirstSeen: now, LastSeen: now}
+			s.records[h] = r
+		}
+		if r.Blocked {
+			already++
+			continue
+		}
+		r.Blocked, r.Auto, r.Reason = true, false, "import"
+		newly = append(newly, h)
+	}
+	s.saveLocked()
+	return newly, already
+}
 
 // clientIP strips the port from RemoteAddr.
 func clientIP(r *http.Request) string { return stripPort(r.RemoteAddr) }

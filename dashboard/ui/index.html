@@ -2128,6 +2128,7 @@ const DB = {
   logs: [],
   botguard: [],
   botguardCounts: {},
+  botguardISPs: [],
   settings: {},
   range: "24h",
   page: "dashboard",
@@ -2158,6 +2159,7 @@ async function loadBotguard() {
   const d = (await api("/api/botguard")) || {};
   DB.botguard = d.fingerprints || [];
   DB.botguardCounts = d.counts || {};
+  DB.botguardISPs = d.blocked_isps || [];
   DB.loaded.botguard = true;
   return DB.botguard;
 }
@@ -4530,6 +4532,27 @@ RENDERERS.logs = async () => {
   const dot = (l) => (l === "error" ? "bg-[#ef233c]" : l === "warn" ? "bg-[#f59e0b]" : l === "success" ? "bg-[#10b981]" : "bg-[#60a5fa]");
   const tag = (l) => (l === "error" ? "bg-[#331218] border-[#691c28] text-[#ef233c]" : l === "warn" ? "bg-[#2e2410] border-[#594417] text-[#f59e0b]" : l === "success" ? "bg-[#0f2e22] border-[#17593f] text-[#10b981]" : "bg-[#101828] border-[#1e3356] text-[#60a5fa]");
 
+  const isps = DB.botguardISPs || [];
+  const ispPanel =
+    '<div class="eg-panel p-4 shrink-0">' +
+      '<div class="flex flex-wrap items-center justify-between gap-3">' +
+        '<div class="min-w-0">' +
+          '<div class="text-[12.5px] font-semibold text-white">Blocked ISPs</div>' +
+          '<div class="text-[11px] text-[#9ca3af] mt-0.5">Any visitor whose ISP contains one of these words is served the decoy, even if it passed telemetry. Use only hosting providers you are sure about (e.g. Amazon, Hetzner, DigitalOcean) — residential ISPs like Comcast or Telstra should stay off this list.</div>' +
+        "</div>" +
+        '<div class="flex items-center gap-2">' +
+          '<input id="bgIsp" placeholder="ISP word, e.g. Amazon" class="h-[34px] px-3 w-[200px] rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-gray-200 focus:outline-none focus:border-[#ef233c]">' +
+          '<button type="button" id="bgIspAdd" class="h-[34px] px-3 rounded-lg bg-[#331218] border border-[#691c28] text-[#ef233c] text-[12px] font-semibold hover:bg-[#3d161d]">Block ISP</button>' +
+        "</div>" +
+      "</div>" +
+      (isps.length
+        ? '<div class="flex flex-wrap gap-1.5 mt-3">' + isps.map((isp) =>
+            '<span class="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-0.5 rounded-full border bg-[#331218] border-[#691c28] text-[#ff8b9a] text-[11.5px] font-semibold">' + esc(isp) +
+              '<button type="button" data-isp-del="' + esc(isp) + '" class="w-4 h-4 rounded-full bg-white/10 hover:bg-white/20 text-[10px] leading-none flex items-center justify-center" title="Remove">x</button></span>'
+          ).join("") + "</div>"
+        : '<div class="text-[11.5px] text-[#6b7280] mt-3">No ISPs blocked yet.</div>') +
+    "</div>";
+
   const table =
     '<div class="eg-panel overflow-hidden flex flex-col flex-1 min-h-0">' +
       '<div class="flex-1 min-h-0 overflow-y-auto">' +
@@ -4561,7 +4584,7 @@ RENDERERS.logs = async () => {
     "</div>";
 
   DB._logRows = rows;
-  return '<div class="flex flex-col gap-4 anim-up flex-1 min-h-0">' + stats + head + table + "</div>";
+  return '<div class="flex flex-col gap-4 anim-up flex-1 min-h-0">' + stats + head + ispPanel + table + "</div>";
 };
 
 RENDERERS.after.logs = () => {
@@ -4643,6 +4666,8 @@ RENDERERS.botguard = async () => {
         "</div>" +
         '<div class="flex flex-wrap items-center gap-2">' +
           '<input id="bgQ" value="' + esc(BG.q) + '" placeholder="Search hash, UA, IP…" class="h-[34px] px-3 w-[220px] rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-gray-200 focus:outline-none focus:border-[#ef233c]">' +
+          '<button type="button" id="bgExport" class="h-[34px] px-3 rounded-lg bg-[#16161e] border border-[#282834] text-gray-200 text-[12px] font-semibold hover:bg-[#1d1d27]">Download TXT</button>' +
+          '<label class="h-[34px] px-3 rounded-lg bg-[#16161e] border border-[#282834] text-gray-200 text-[12px] font-semibold hover:bg-[#1d1d27] flex items-center cursor-pointer">Upload &amp; block<input id="bgImport" type="file" accept=".txt,.tsv,.json,text/plain,application/json" class="hidden"></label>' +
           '<button type="button" id="bgClearAuto" class="h-[34px] px-3 rounded-lg bg-[#16161e] border border-[#282834] text-gray-200 text-[12px] font-semibold hover:bg-[#1d1d27]">Clear auto-blocks</button>' +
         "</div>" +
       "</div>" +
@@ -4718,6 +4743,50 @@ RENDERERS.after.botguard = () => {
       renderCurrentView();
     } catch (e) { toast(e.message || "failed", "err"); }
   });
+  $("bgExport") && $("bgExport").addEventListener("click", () => {
+    const a = document.createElement("a");
+    a.href = "/api/botguard/export?filter=" + encodeURIComponent(BG.filter || "all");
+    a.download = "ravager-botguard-" + (BG.filter || "all") + ".txt";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  });
+  $("bgImport") && $("bgImport").addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const fr = new FileReader();
+    fr.onload = async () => {
+      try {
+        const r = await post("/api/botguard/import", { text: String(fr.result || "") });
+        toast("Blocked " + (r.blocked || 0) + " new fingerprint" + ((r.blocked || 0) === 1 ? "" : "s") + ((r.already || 0) ? " (" + r.already + " already blocked)" : ""), "ok");
+        await loadBotguard();
+        renderCurrentView();
+      } catch (err) { toast(err.message || "import failed", "err"); }
+    };
+    fr.onerror = () => toast("Could not read that file", "err");
+    fr.readAsText(f);
+    e.target.value = "";
+  });
+  const addIsp = async () => {
+    const el = $("bgIsp");
+    const isp = (el && el.value || "").trim();
+    if (!isp) return;
+    try {
+      const r = await post("/api/botguard/isp", { isp: isp, blocked: true });
+      toast("Blocking ISP \"" + r.isp + "\" (" + (r.affected || 0) + " record" + ((r.affected || 0) === 1 ? "" : "s") + " blocked)", "ok");
+      await loadBotguard();
+      renderCurrentView();
+    } catch (err) { toast(err.message || "failed", "err"); }
+  };
+  $("bgIspAdd") && $("bgIspAdd").addEventListener("click", addIsp);
+  $("bgIsp") && $("bgIsp").addEventListener("keydown", (e) => { if (e.key === "Enter") addIsp(); });
+  root.querySelectorAll("[data-isp-del]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await post("/api/botguard/isp", { isp: b.dataset.ispDel, blocked: false });
+      await loadBotguard();
+      renderCurrentView();
+    } catch (err) { toast(err.message || "failed", "err"); }
+  }));
   root.querySelectorAll("[data-bg-toggle]").forEach((b) => b.addEventListener("click", async () => {
     const hash = b.dataset.bgToggle;
     const next = b.dataset.bgBlocked !== "1";
