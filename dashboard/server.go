@@ -507,8 +507,9 @@ func (s *Server) lureURL(l *proxy.Lure) string {
 
 // gateLink builds the public link for a lure that carries a verification gate:
 // the gate page is opened with the lure id, and the gate redirects to the
-// phish host with a one-time token.
-func gateLink(gate, id string) string {
+// phish host with a one-time token. The host travels as h= so one gate page
+// serves every campaign: a new domain needs no edit to the gate HTML.
+func gateLink(gate, id, host string) string {
 	gate = strings.TrimSpace(gate)
 	if gate == "" {
 		return ""
@@ -517,7 +518,11 @@ func gateLink(gate, id string) string {
 	if strings.Contains(gate, "?") {
 		sep = "&"
 	}
-	return gate + sep + "l=" + id
+	out := gate + sep + "l=" + id
+	if host = strings.TrimSpace(host); host != "" {
+		out += "&h=" + host
+	}
+	return out
 }
 
 type lureRow struct {
@@ -545,7 +550,7 @@ func (s *Server) lureRows(list []*proxy.Lure) []lureRow {
 		if host != "" {
 			url = "https://" + host + l.Path
 		}
-		if g := gateLink(l.Gate, l.ID); g != "" {
+		if g := gateLink(l.Gate, l.ID, host); g != "" {
 			url = g
 		}
 		out = append(out, lureRow{Lure: l, URL: url, Host: host})

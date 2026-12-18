@@ -1621,6 +1621,16 @@ func (e *Engine) lureGateEnabled() bool {
 	return len(e.staticLures) > 0 || (e.lures != nil && e.lures.LenFor(e.phishlet) > 0)
 }
 
+// onLandingHost reports whether host is the campaign's landing host. Static
+// lures live there and only there.
+func (e *Engine) onLandingHost(host string) bool {
+	h := strings.ToLower(stripPort(host))
+	if e.landingSub == "" {
+		return h == e.domain
+	}
+	return h == e.landingSub+"."+e.domain
+}
+
 // authorized reports whether the request carries a live lure path or a
 // previously issued clearance cookie. The second return value reports that
 // the match came from the lure path itself, which means the path must be
@@ -1643,10 +1653,15 @@ func (e *Engine) authorized(r *http.Request) (bool, bool) {
 			return true, true
 		}
 	}
-	for _, re := range e.staticLures {
-		if re.MatchString(r.URL.Path) {
-			Stats.Lure()
-			return true, true
+	// Static lures declared in the phishlet are entry points on the landing
+	// host, same as generated ones: a bare /login on another host is the
+	// upstream's own page and must keep its path.
+	if e.onLandingHost(r.Host) {
+		for _, re := range e.staticLures {
+			if re.MatchString(r.URL.Path) {
+				Stats.Lure()
+				return true, true
+			}
 		}
 	}
 	if c, err := r.Cookie(cookieClear); err == nil && c.Value != "" {

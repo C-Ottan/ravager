@@ -930,9 +930,11 @@ func (e *Engine) knowsLurePath(host, p string) bool {
 	if e.lures != nil && e.lures.HasPath(e.phishlet, host, p, e.domain, e.landingSub) {
 		return true
 	}
-	for _, re := range e.staticLures {
-		if re.MatchString(p) {
-			return true
+	if e.onLandingHost(host) {
+		for _, re := range e.staticLures {
+			if re.MatchString(p) {
+				return true
+			}
 		}
 	}
 	return false
