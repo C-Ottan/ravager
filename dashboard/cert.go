@@ -129,11 +129,29 @@ func (s *Server) handleDomainCert(w http.ResponseWriter, r *http.Request) {
 	}
 	args := append([]string{"-n", certHelperPath, certName}, hosts...)
 	cmd := exec.Command("sudo", args...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		http.Error(w, "start helper: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	go cmd.Wait()
+	go func() {
+		// If sudo itself fails (no rule, missing binary, bounding set) the
+		// helper never runs and never writes the result file. Record the
+		// reason here so the page shows it instead of timing out.
+		if err := cmd.Wait(); err != nil {
+			// The helper writes its own FAILED line when it can; only fill in
+			// the gap when sudo never got that far.
+			if cur, _ := os.ReadFile(certResultPath); strings.Contains(string(cur), "FAILED") {
+				return
+			}
+			msg := "FAILED\ncertificate helper did not start: " + err.Error()
+			if s := strings.TrimSpace(stderr.String()); s != "" {
+				msg += "\n" + s
+			}
+			_ = os.WriteFile(certResultPath, []byte(msg), 0o644)
+		}
+	}()
 	reportMu.Lock()
 	reportCache = map[string]domainReport{}
 	reportMu.Unlock()
@@ -146,9 +164,11 @@ func (s *Server) handleDomainCert(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDomainCertStatus(w http.ResponseWriter, r *http.Request) {
 	data, _ := os.ReadFile(certResultPath)
 	out := strings.TrimSpace(string(data))
+	_, runErr := os.Stat("data/cert-running")
 	res := map[string]any{
-		"ok":     out != "" && !strings.Contains(out, "\nFAILED") && !strings.HasPrefix(out, "FAILED"),
-		"output": out,
+		"ok":      out != "" && !strings.Contains(out, "\nFAILED") && !strings.HasPrefix(out, "FAILED"),
+		"running": runErr == nil,
+		"output":  out,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(res)

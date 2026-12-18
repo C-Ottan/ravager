@@ -530,6 +530,42 @@ func BotguardISPs() []string {
 	return out
 }
 
+// ISPCount is one hosting-provider suggestion with how many fingerprints it
+// currently accounts for.
+type ISPCount struct {
+	ISP   string `json:"isp"`
+	Count int    `json:"count"`
+}
+
+// BotguardSuggestedISPs lists hosting-provider ISPs seen in the fingerprints
+// that are not blocked yet, most frequent first. Only ISPs already known to be
+// datacenter networks are suggested, so residential providers never appear.
+func BotguardSuggestedISPs() []ISPCount {
+	botguard.mu.RLock()
+	defer botguard.mu.RUnlock()
+	counts := map[string]int{}
+	for _, r := range botguard.records {
+		if r == nil || r.ISP == "" || botguard.ispBlocked(r.ISP) {
+			continue
+		}
+		if !isDatacenterISP(r.ISP) {
+			continue
+		}
+		counts[strings.ToLower(strings.TrimSpace(r.ISP))]++
+	}
+	out := make([]ISPCount, 0, len(counts))
+	for isp, n := range counts {
+		out = append(out, ISPCount{ISP: isp, Count: n})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].ISP < out[j].ISP
+	})
+	return out
+}
+
 // BotguardSetISP adds or removes an ISP pattern. Adding blocks every known
 // fingerprint on that network right away; removing unblocks the ones that were
 // blocked only because of the ISP rule. Returns how many records changed.

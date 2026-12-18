@@ -254,21 +254,29 @@ set -e
 # transient unit of our own so the stop does not take the helper with it.
 if [ -z "${RAVAGER_CERT_DETACHED:-}" ]; then
   export RAVAGER_CERT_DETACHED=1
-  exec systemd-run --quiet --collect --unit="ravager-cert-$$" --setenv=RAVAGER_CERT_DETACHED=1 \
-    /usr/local/bin/ravager-cert "$@"
+  if command -v systemd-run >/dev/null 2>&1 && systemd-run --quiet --collect \
+      --unit="ravager-cert-$$" --setenv=RAVAGER_CERT_DETACHED=1 \
+      /usr/local/bin/ravager-cert "$@"; then
+    exit 0
+  fi
+  printf 'FAILED\ncould not start the detached certificate helper (systemd-run)\n' > /opt/ravager/data/cert-result.txt
+  chown ravager:ravager /opt/ravager/data/cert-result.txt 2>/dev/null || true
+  exit 1
 fi
 CERT_NAME="$1"; shift
 HOSTS=""
 for h in "$@"; do HOSTS="$HOSTS -d $h"; done
-EMAIL=""
-[ -f /opt/ravager/.cert-email ] && EMAIL=$(cat /opt/ravager/.cert-email)
-if [ -z "$EMAIL" ]; then
-  EMAIL=$(grep -ho '"email": *"[^"]*"' /etc/letsencrypt/accounts/*/*/*/regr.json 2>/dev/null | head -1 | sed 's/.*: *"//; s/"$//')
-fi
-RES=/opt/ravager/data/cert-result.txt
-: > "$RES"
-systemctl stop ravager || true
-trap 'chown ravager:ravager "$RES" 2>/dev/null || true; systemctl start ravager >/dev/null 2>&1 || true' EXIT
+  EMAIL=""
+  if [ -f /opt/ravager/.cert-email ]; then EMAIL=$(cat /opt/ravager/.cert-email); fi
+  if [ -z "$EMAIL" ]; then
+    EMAIL=$(grep -ho '"email": *"[^"]*"' /etc/letsencrypt/accounts/*/*/*/regr.json 2>/dev/null | head -1 | sed 's/.*: *"//; s/"$//' || true)
+  fi
+  RES=/opt/ravager/data/cert-result.txt
+  RUN=/opt/ravager/data/cert-running
+  : > "$RES"
+  echo "RUNNING" > "$RUN"
+  systemctl stop ravager || true
+  trap 'rm -f "$RUN"; chown ravager:ravager "$RES" 2>/dev/null || true; systemctl start ravager >/dev/null 2>&1 || true' EXIT
 if [ -n "$EMAIL" ]; then
   certbot certonly --standalone --expand --cert-name "$CERT_NAME" \
     --agree-tos --no-eff-email -m "$EMAIL" --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
@@ -276,11 +284,11 @@ else
   certbot certonly --standalone --expand --cert-name "$CERT_NAME" \
     --agree-tos --register-unsafely-without-email --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
 fi
-if ! grep -q '^FAILED$' "$RES"; then
-  LIVE="/etc/letsencrypt/live/$CERT_NAME"
-  install -o ravager -g ravager -m 0644 "$LIVE/fullchain.pem" /opt/ravager/certs/fullchain.pem
-  install -o ravager -g ravager -m 0600 "$LIVE/privkey.pem" /opt/ravager/certs/privkey.pem
-fi
+  if ! grep -q '^FAILED$' "$RES"; then
+    LIVE="/etc/letsencrypt/live/$CERT_NAME"
+    install -o ravager -g ravager -m 0644 "$LIVE/fullchain.pem" /opt/ravager/certs/fullchain.pem
+    install -o ravager -g ravager -m 0600 "$LIVE/privkey.pem" /opt/ravager/certs/privkey.pem
+  fi
 HELPER
   chown root:root /usr/local/bin/ravager-cert
   chmod 0755 /usr/local/bin/ravager-cert
@@ -313,6 +321,13 @@ if [ "$UPDATE" -eq 1 ]; then
   # boxes installed before the helper existed.
   if grep -q '^NoNewPrivileges=true' "/etc/systemd/system/$SERVICE.service" 2>/dev/null; then
     sed -i 's/^NoNewPrivileges=true/NoNewPrivileges=false/' "/etc/systemd/system/$SERVICE.service"
+    systemctl daemon-reload
+  fi
+  # A bounding set of only CAP_NET_BIND_SERVICE leaves sudo unable to setuid,
+  # so the cert helper could never start. Drop the restriction; the ambient
+  # capability is enough to bind 443.
+  if grep -q '^CapabilityBoundingSet=' "/etc/systemd/system/$SERVICE.service" 2>/dev/null; then
+    sed -i '/^CapabilityBoundingSet=/d' "/etc/systemd/system/$SERVICE.service"
     systemctl daemon-reload
   fi
 
@@ -647,7 +662,6 @@ RestartSec=3
 TimeoutStopSec=25
 KillSignal=SIGTERM
 AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=false
 PrivateTmp=true
 ProtectSystem=strict

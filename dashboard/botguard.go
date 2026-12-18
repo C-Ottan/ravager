@@ -20,6 +20,7 @@ func (s *Server) handleBotguardList(w http.ResponseWriter, r *http.Request) {
 		"fingerprints": list,
 		"counts":       counts,
 		"blocked_isps": proxy.BotguardISPs(),
+		"suggested":    proxy.BotguardSuggestedISPs(),
 	})
 }
 

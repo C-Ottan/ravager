@@ -2129,6 +2129,7 @@ const DB = {
   botguard: [],
   botguardCounts: {},
   botguardISPs: [],
+  botguardSuggested: [],
   settings: {},
   range: "24h",
   page: "dashboard",
@@ -2160,6 +2161,7 @@ async function loadBotguard() {
   DB.botguard = d.fingerprints || [];
   DB.botguardCounts = d.counts || {};
   DB.botguardISPs = d.blocked_isps || [];
+  DB.botguardSuggested = d.suggested || [];
   DB.loaded.botguard = true;
   return DB.botguard;
 }
@@ -4226,10 +4228,14 @@ RENDERERS.after.domains = () => {
       // The helper stops the service for the challenge, so poll until the
       // restarted panel answers with the certbot output.
       let res = null;
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 90; i++) {
         await new Promise((r) => setTimeout(r, 2000));
         try {
           const st = await api("/api/domains/cert");
+          // The helper writes RUNNING before it stops the service and clears
+          // the flag when it exits, so a stale result from an earlier run is
+          // never mistaken for this one.
+          if (st && st.running) continue;
           if (st && st.output) { res = st; break; }
         } catch (_) { /* service restarting */ }
       }
@@ -4532,27 +4538,6 @@ RENDERERS.logs = async () => {
   const dot = (l) => (l === "error" ? "bg-[#ef233c]" : l === "warn" ? "bg-[#f59e0b]" : l === "success" ? "bg-[#10b981]" : "bg-[#60a5fa]");
   const tag = (l) => (l === "error" ? "bg-[#331218] border-[#691c28] text-[#ef233c]" : l === "warn" ? "bg-[#2e2410] border-[#594417] text-[#f59e0b]" : l === "success" ? "bg-[#0f2e22] border-[#17593f] text-[#10b981]" : "bg-[#101828] border-[#1e3356] text-[#60a5fa]");
 
-  const isps = DB.botguardISPs || [];
-  const ispPanel =
-    '<div class="eg-panel p-4 shrink-0">' +
-      '<div class="flex flex-wrap items-center justify-between gap-3">' +
-        '<div class="min-w-0">' +
-          '<div class="text-[12.5px] font-semibold text-white">Blocked ISPs</div>' +
-          '<div class="text-[11px] text-[#9ca3af] mt-0.5">Any visitor whose ISP contains one of these words is served the decoy, even if it passed telemetry. Use only hosting providers you are sure about (e.g. Amazon, Hetzner, DigitalOcean) — residential ISPs like Comcast or Telstra should stay off this list.</div>' +
-        "</div>" +
-        '<div class="flex items-center gap-2">' +
-          '<input id="bgIsp" placeholder="ISP word, e.g. Amazon" class="h-[34px] px-3 w-[200px] rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-gray-200 focus:outline-none focus:border-[#ef233c]">' +
-          '<button type="button" id="bgIspAdd" class="h-[34px] px-3 rounded-lg bg-[#331218] border border-[#691c28] text-[#ef233c] text-[12px] font-semibold hover:bg-[#3d161d]">Block ISP</button>' +
-        "</div>" +
-      "</div>" +
-      (isps.length
-        ? '<div class="flex flex-wrap gap-1.5 mt-3">' + isps.map((isp) =>
-            '<span class="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-0.5 rounded-full border bg-[#331218] border-[#691c28] text-[#ff8b9a] text-[11.5px] font-semibold">' + esc(isp) +
-              '<button type="button" data-isp-del="' + esc(isp) + '" class="w-4 h-4 rounded-full bg-white/10 hover:bg-white/20 text-[10px] leading-none flex items-center justify-center" title="Remove">x</button></span>'
-          ).join("") + "</div>"
-        : '<div class="text-[11.5px] text-[#6b7280] mt-3">No ISPs blocked yet.</div>') +
-    "</div>";
-
   const table =
     '<div class="eg-panel overflow-hidden flex flex-col flex-1 min-h-0">' +
       '<div class="flex-1 min-h-0 overflow-y-auto">' +
@@ -4584,7 +4569,7 @@ RENDERERS.logs = async () => {
     "</div>";
 
   DB._logRows = rows;
-  return '<div class="flex flex-col gap-4 anim-up flex-1 min-h-0">' + stats + head + ispPanel + table + "</div>";
+  return '<div class="flex flex-col gap-4 anim-up flex-1 min-h-0">' + stats + head + table + "</div>";
 };
 
 RENDERERS.after.logs = () => {
@@ -4673,6 +4658,35 @@ RENDERERS.botguard = async () => {
       "</div>" +
     "</div>";
 
+  const isps = DB.botguardISPs || [];
+  const sug = DB.botguardSuggested || [];
+  const ispPanel =
+    '<div class="eg-panel p-4 shrink-0">' +
+      '<div class="flex flex-wrap items-center justify-between gap-3">' +
+        '<div class="min-w-0">' +
+          '<div class="text-[12.5px] font-semibold text-white">Blocked ISPs</div>' +
+          '<div class="text-[11px] text-[#9ca3af] mt-0.5">Any visitor whose ISP contains one of these words is served the decoy, even if it passed telemetry. Use only hosting providers you are sure about (e.g. Amazon, Hetzner, DigitalOcean) — residential ISPs like Comcast or Telstra should stay off this list.</div>' +
+        "</div>" +
+        '<div class="flex items-center gap-2">' +
+          '<input id="bgIsp" placeholder="ISP word, e.g. Amazon" class="h-[34px] px-3 w-[200px] rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-gray-200 focus:outline-none focus:border-[#ef233c]">' +
+          '<button type="button" id="bgIspAdd" class="h-[34px] px-3 rounded-lg bg-[#331218] border border-[#691c28] text-[#ef233c] text-[12px] font-semibold hover:bg-[#3d161d]">Block ISP</button>' +
+        "</div>" +
+      "</div>" +
+      (isps.length
+        ? '<div class="flex flex-wrap gap-1.5 mt-3">' + isps.map((isp) =>
+            '<span class="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-0.5 rounded-full border bg-[#331218] border-[#691c28] text-[#ff8b9a] text-[11.5px] font-semibold">' + esc(isp) +
+              '<button type="button" data-isp-del="' + esc(isp) + '" class="w-4 h-4 rounded-full bg-white/10 hover:bg-white/20 text-[10px] leading-none flex items-center justify-center" title="Remove">x</button></span>'
+          ).join("") + "</div>"
+        : '<div class="text-[11.5px] text-[#6b7280] mt-3">No ISPs blocked yet.</div>') +
+      (sug.length
+        ? '<div class="mt-3 pt-3 border-t border-[#1d1d26]"><div class="text-[11px] text-[#9ca3af] mb-2">Seen in your traffic (hosting providers only, click to block):</div><div class="flex flex-wrap gap-1.5">' +
+            sug.map((s) =>
+              '<button type="button" data-isp-add="' + esc(s.isp) + '" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border bg-[#16161e] border-[#282834] text-[#cbd5e1] text-[11.5px] font-semibold hover:border-[#691c28] hover:text-white" title="Block this ISP">' + esc(s.isp) +
+                ' <span class="text-[10px] text-[#6b7280]">' + (s.count || 0) + '</span></button>'
+            ).join("") + "</div></div>"
+        : "") +
+    "</div>";
+
   const table =
     '<div class="eg-panel overflow-hidden flex flex-col flex-1 min-h-0">' +
       '<div class="flex-1 min-h-0 overflow-y-auto">' +
@@ -4726,7 +4740,7 @@ RENDERERS.botguard = async () => {
       "</div>" +
     "</div>";
 
-  return '<div class="flex flex-col gap-4 anim-up flex-1 min-h-0">' + stats + head + table + "</div>";
+  return '<div class="flex flex-col gap-4 anim-up flex-1 min-h-0">' + stats + head + ispPanel + table + "</div>";
 };
 
 RENDERERS.after.botguard = () => {
@@ -4780,6 +4794,14 @@ RENDERERS.after.botguard = () => {
   };
   $("bgIspAdd") && $("bgIspAdd").addEventListener("click", addIsp);
   $("bgIsp") && $("bgIsp").addEventListener("keydown", (e) => { if (e.key === "Enter") addIsp(); });
+  root.querySelectorAll("[data-isp-add]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const r = await post("/api/botguard/isp", { isp: b.dataset.ispAdd, blocked: true });
+      toast("Blocking ISP \"" + r.isp + "\" (" + (r.affected || 0) + " record" + ((r.affected || 0) === 1 ? "" : "s") + " blocked)", "ok");
+      await loadBotguard();
+      renderCurrentView();
+    } catch (err) { toast(err.message || "failed", "err"); }
+  }));
   root.querySelectorAll("[data-isp-del]").forEach((b) => b.addEventListener("click", async () => {
     try {
       await post("/api/botguard/isp", { isp: b.dataset.ispDel, blocked: false });
