@@ -241,6 +241,25 @@ func (ls *LureStore) Delete(id string) bool {
 	return true
 }
 
+// DeleteFor removes every lure that belongs to phishlet, so a retired domain
+// does not leave old gating paths behind for the next campaign that reuses
+// the same phishlet name.
+func (ls *LureStore) DeleteFor(phishlet string) int {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	n := 0
+	for id, l := range ls.items {
+		if l.Phishlet == phishlet {
+			delete(ls.items, id)
+			n++
+		}
+	}
+	if n > 0 {
+		ls.save()
+	}
+	return n
+}
+
 // Pause suspends a lure for d. A zero duration clears the pause.
 func (ls *LureStore) Pause(id string, d time.Duration) bool {
 	ls.mu.Lock()

@@ -543,12 +543,14 @@ func cacheReport(rep domainReport) {
 func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 	type row struct {
 		domainReport
-		Phishlet   string     `json:"phishlet"`
-		Enabled    bool       `json:"enabled"`
-		Live       bool       `json:"live"`
-		Lures      int        `json:"lures"`
-		Reputation *domainRep `json:"reputation,omitempty"`
+		Phishlet    string     `json:"phishlet"`
+		Enabled     bool       `json:"enabled"`
+		Live        bool       `json:"live"`
+		Lures       int        `json:"lures"`
+		Reputation  *domainRep `json:"reputation,omitempty"`
+		CertMissing []string   `json:"cert_missing,omitempty"`
 	}
+	missing := s.missingCertHosts()
 	live := map[string]bool{}
 	if set := s.mgr.Set(); set != nil {
 		for _, e := range set.Engines() {
@@ -572,6 +574,7 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 			Live:         live[c.Name()],
 			Lures:        s.lures.LenFor(c.Name()),
 			Reputation:   s.domainRepFor(c.Domain),
+			CertMissing:  missingFor(missing, c.Domain),
 		})
 	}
 	if set := s.mgr.Set(); set != nil {
@@ -580,7 +583,7 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			rep := inspectDomain(d)
-			rows = append(rows, row{domainReport: rep})
+			rows = append(rows, row{domainReport: rep, CertMissing: missingFor(missing, d)})
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Domain < rows[j].Domain })
@@ -590,6 +593,34 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDomainCheck re-runs the checks for one domain, bypassing the cache.
+// handleDomainDelete retires a domain: the campaign bound to it is removed,
+// its phishlet file and lures go with it, and the engine set is rebuilt so
+// nothing keeps serving the dead name.
+func (s *Server) handleDomainDelete(w http.ResponseWriter, r *http.Request) {
+	domain := strings.ToLower(strings.TrimSpace(r.PathValue("domain")))
+	if domain == "" {
+		http.Error(w, "bad domain", http.StatusBadRequest)
+		return
+	}
+	var removed []string
+	for _, c := range s.mgr.Campaigns().List() {
+		if strings.ToLower(strings.TrimSpace(c.Domain)) != domain {
+			continue
+		}
+		if err := s.mgr.RemoveCampaign(c.Name()); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.lures.DeleteFor(c.Name())
+		removed = append(removed, c.Name())
+	}
+	reportMu.Lock()
+	delete(reportCache, domain)
+	reportMu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "domain": domain, "removed": removed})
+}
+
 func (s *Server) handleDomainCheck(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Domain string `json:"domain"`

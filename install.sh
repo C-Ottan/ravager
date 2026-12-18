@@ -244,6 +244,51 @@ stop_port() {
 # Re-running on a configured box with --update (or --restart) refreshes the
 # binary, keeps every setting, phishlet and certificate, and restarts the
 # service. No packages, no wizard, no prompts, no certificate request.
+install_cert_helper() {
+  install -d -m 0755 "$PREFIX/certs"
+  cat > /usr/local/bin/ravager-cert <<'HELPER'
+#!/bin/sh
+set -e
+# systemctl stop ravager kills every process in the service's cgroup, which
+# would include this script when the dashboard launched it. Re-exec in a
+# transient unit of our own so the stop does not take the helper with it.
+if [ -z "${RAVAGER_CERT_DETACHED:-}" ]; then
+  export RAVAGER_CERT_DETACHED=1
+  exec systemd-run --quiet --collect --unit="ravager-cert-$$" --setenv=RAVAGER_CERT_DETACHED=1 \
+    /usr/local/bin/ravager-cert "$@"
+fi
+CERT_NAME="$1"; shift
+HOSTS=""
+for h in "$@"; do HOSTS="$HOSTS -d $h"; done
+EMAIL=""
+[ -f /opt/ravager/.cert-email ] && EMAIL=$(cat /opt/ravager/.cert-email)
+if [ -z "$EMAIL" ]; then
+  EMAIL=$(grep -ho '"email": *"[^"]*"' /etc/letsencrypt/accounts/*/*/*/regr.json 2>/dev/null | head -1 | sed 's/.*: *"//; s/"$//')
+fi
+RES=/opt/ravager/data/cert-result.txt
+: > "$RES"
+systemctl stop ravager || true
+trap 'chown ravager:ravager "$RES" 2>/dev/null || true; systemctl start ravager >/dev/null 2>&1 || true' EXIT
+if [ -n "$EMAIL" ]; then
+  certbot certonly --standalone --expand --cert-name "$CERT_NAME" \
+    --agree-tos --no-eff-email -m "$EMAIL" --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+else
+  certbot certonly --standalone --expand --cert-name "$CERT_NAME" \
+    --agree-tos --register-unsafely-without-email --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+fi
+if ! grep -q '^FAILED$' "$RES"; then
+  LIVE="/etc/letsencrypt/live/$CERT_NAME"
+  install -o ravager -g ravager -m 0644 "$LIVE/fullchain.pem" /opt/ravager/certs/fullchain.pem
+  install -o ravager -g ravager -m 0600 "$LIVE/privkey.pem" /opt/ravager/certs/privkey.pem
+fi
+HELPER
+  chown root:root /usr/local/bin/ravager-cert
+  chmod 0755 /usr/local/bin/ravager-cert
+  echo 'ravager ALL=(root) NOPASSWD: /usr/local/bin/ravager-cert' > /etc/sudoers.d/ravager-cert
+  chmod 0440 /etc/sudoers.d/ravager-cert
+  ok "certificate helper installed"
+}
+
 if [ "$UPDATE" -eq 1 ]; then
   if [ ! -f "$PREFIX/settings.json" ]; then
     die "no existing install at $PREFIX - run ./install.sh first"
@@ -260,6 +305,16 @@ if [ "$UPDATE" -eq 1 ]; then
     die "no prebuilt binary found in $SRC_DIR"
   fi
   ok "installed $BIN"
+
+  # Refresh the certificate helper and its sudoers rule too, so a box updated
+  # from an older build gets the dashboard "Fix cert" button working.
+  install_cert_helper
+  # sudo is blocked when the unit sets NoNewPrivileges=true, so clear it on
+  # boxes installed before the helper existed.
+  if grep -q '^NoNewPrivileges=true' "/etc/systemd/system/$SERVICE.service" 2>/dev/null; then
+    sed -i 's/^NoNewPrivileges=true/NoNewPrivileges=false/' "/etc/systemd/system/$SERVICE.service"
+    systemctl daemon-reload
+  fi
 
   step "Restarting the service"
   stop_port 443
@@ -510,6 +565,9 @@ else
     read -r -p "    email for Let's Encrypt expiry notices: " EMAIL
   fi
   if [ -n "$EMAIL" ]; then
+    install -d -m 0755 "$PREFIX"
+    printf '%s\n' "$EMAIL" > "$PREFIX/.cert-email"
+    chmod 0600 "$PREFIX/.cert-email"
     say "Ports 80/443 must be free and DNS must already point here"
     # shellcheck disable=SC2086
     if certbot certonly --standalone --agree-tos --no-eff-email \
@@ -590,7 +648,7 @@ TimeoutStopSec=25
 KillSignal=SIGTERM
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-NoNewPrivileges=true
+NoNewPrivileges=false
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
@@ -603,6 +661,7 @@ UNIT
 
 # certbot renews on its own timer; the service has to pick the new certificate up.
 if [ "$TLS_OK" -eq 1 ]; then
+  install_cert_helper
   install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
   cat > /etc/letsencrypt/renewal-hooks/deploy/ravager-restart.sh <<HOOK
 #!/bin/sh

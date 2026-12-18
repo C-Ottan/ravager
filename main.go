@@ -334,6 +334,7 @@ func main() {
 			}
 			return s.Issuer, s.Expires, true
 		})
+		dashboard.SetCertNames(func() []string { return reloader.Names() })
 		log.Printf("TLS: serving %d pair(s) by SNI: %s", len(pairs), strings.Join(reloader.Names(), ", "))
 		server.TLSConfig = reloader.Config()
 	} else {
