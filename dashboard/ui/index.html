@@ -2847,6 +2847,14 @@ function attachMapHover() {
     const sy = m.d * cy + m.f - box.top;
     const half = el === pop ? 130 : 90;
     el.style.left = Math.max(half, Math.min(box.width - half, sx)) + "px";
+    if (el === pop) {
+      // A dot near the bottom of the map would push the card off the edge, so
+      // the card opens upward from the dot whenever it does not fit below.
+      const h = el.offsetHeight || 220;
+      const below = sy + 14;
+      el.style.top = (below + h > box.height - 8 ? Math.max(8, sy - h - 14) : below) + "px";
+      return;
+    }
     el.style.top = Math.max(60, Math.min(box.height - 10, sy)) + "px";
   };
 
@@ -2887,8 +2895,8 @@ function attachMapHover() {
             '<span class="text-[11.5px] text-white text-right break-all font-mono-code">' + esc(v) + "</span>" +
           "</div>").join("") +
         '<button type="button" class="map-pop-open mt-2 w-full h-[28px] rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[11.5px] font-semibold">Open session</button>';
-      place(pop, cx, cy);
       pop.classList.remove("hidden");
+      place(pop, cx, cy);
       pop.querySelector(".map-pop-x").addEventListener("click", () => pop.classList.add("hidden"));
       pop.querySelector(".map-pop-open").addEventListener("click", () => { pop.classList.add("hidden"); inspectVictim(d.id); });
     });
