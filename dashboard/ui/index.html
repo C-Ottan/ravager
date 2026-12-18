@@ -2720,7 +2720,7 @@ RENDERERS.dashboard = async () => {
                 '<td class="py-[6px] px-2 font-medium text-gray-100"><span class="flex items-center gap-2">' + brandIcon(brand, 13) + esc(v.phishlet || "—") + "</span></td>" +
                 '<td class="py-[6px] px-2 font-mono-code text-[11.5px] text-gray-300" style="max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(v.username || v.id) + "</td>" +
                 '<td class="py-[6px] px-2 font-mono-code text-[11px] text-[#9ca3af] whitespace-nowrap">' + esc(ipOnly(v.ip) || "—") + "</td>" +
-                '<td class="py-[6px] px-2 text-[12px] text-[#9ca3af] whitespace-nowrap">' + flagOf(v.country_code) + " " + esc(v.country || "—") + "</td>" +
+                '<td class="py-[6px] px-2 text-[12px] text-[#9ca3af] whitespace-nowrap">' + flagImg(v.country_code, 12) + " " + esc(v.country || "—") + "</td>" +
                 '<td class="py-[6px] pr-2 pl-2 text-right">' + badge(ok ? "Success" : "Failed", ok ? "on" : "err") + "</td></tr>";
             }).join("")
           : '<tr><td colspan="7" class="py-8 text-center text-[#6b7280]">Nothing captured yet.</td></tr>') +
@@ -4053,8 +4053,8 @@ RENDERERS.sessions = async () => {
               '<td class="py-2.5 pl-4 pr-1"><input type="checkbox" data-pick="' + esc(v.id) + '"' + (SESS.picked.has(v.id) ? " checked" : "") + ' class="accent-[#ef233c] cursor-pointer"></td>' +
               '<td class="py-2.5 px-2 font-medium text-gray-100"><span class="flex items-center gap-2">' + brandIcon(brand, 13) + esc(v.phishlet || "—") + (ok ? "" : " " + badge("no creds", "err")) + "</span></td>" +
               '<td class="py-2.5 px-2 font-mono-code text-[11.5px] text-gray-200" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(v.username || ("anonymous " + v.id)) + '">' + esc(v.username || "Anonymous visitor") + (!v.username && (v.tokens || []).length ? " " + badge("cookies only", "info") : "") + "</td>" +
-              '<td class="py-2.5 px-2 font-mono-code text-[11.5px] text-gray-300 whitespace-nowrap">' + flagOf(v.country_code) + " " + esc(ipOnly(v.ip) || "—") + "</td>" +
-              '<td class="py-2.5 px-2 text-[12px] text-gray-200 whitespace-nowrap">' + esc(loc) + "</td>" +
+              '<td class="py-2.5 px-2 font-mono-code text-[11.5px] text-gray-300 whitespace-nowrap">' + flagImg(v.country_code, 12) + " " + esc(ipOnly(v.ip) || "—") + "</td>" +
+              '<td class="py-2.5 px-2 text-[12px] text-gray-200 whitespace-nowrap"><span class="inline-flex items-center gap-1.5 align-middle">' + flagImg(v.country_code, 12) + esc(loc) + "</span></td>" +
               '<td class="py-2.5 px-2 text-[11.5px] text-[#9ca3af]" style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(v.isp || "") + '">' + esc(v.isp || "—") + "</td>" +
               '<td class="py-2.5 px-2 text-[11.5px] text-[#9ca3af] whitespace-nowrap">' + dateOf(v.last_seen) + "</td>" +
               '<td class="py-2.5 pr-4 pl-2 text-right whitespace-nowrap">' +
@@ -4207,7 +4207,7 @@ async function inspectVictim(id) {
       '<div class="flex items-center gap-3 rounded-xl bg-[#121217] border border-[#202028] px-3 py-3">' +
         brandIcon(brand, 22) +
         '<div class="min-w-0 flex-1">' +
-          '<div class="text-[13.5px] font-bold text-white truncate">' + esc(v.username || v.name || "Anonymous visitor") + "</div>" +
+          '<div class="text-[13.5px] font-bold text-white truncate flex items-center gap-1.5">' + flagImg(v.country_code, 14) + esc(v.username || v.name || "Anonymous visitor") + "</div>" +
           '<div class="text-[11.5px] text-[#9ca3af] truncate font-mono-code">' + esc(v.phishlet || "—") + " · " + esc(v.id || "") + "</div>" +
         "</div>" +
         badge(ok ? "Success" : "Failed", ok ? "on" : "err") +
@@ -4215,7 +4215,7 @@ async function inspectVictim(id) {
       '<div class="grid grid-cols-2 sm:grid-cols-3 gap-2">' +
         info("Password", v.password) +
         info("IP", ipOnly(v.ip)) +
-        info("Location", ((v.country_code ? v.country_code + " · " : "") + (v.city || "") + (v.country ? ((v.city ? ", " : "") + v.country) : "")) || "—", false) +
+        info("Location", ((v.city || "") + (v.country ? ((v.city ? ", " : "") + v.country) : "")) || "—", false) +
         info("ISP", v.isp) +
         info("First seen", v.first_seen ? new Date(v.first_seen).toLocaleString() : "—", false) +
         info("Last seen", v.last_seen ? new Date(v.last_seen).toLocaleString() : "—", false) +
