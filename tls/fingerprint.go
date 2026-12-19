@@ -1,4 +1,4 @@
-// ── tls/fingerprint.go ───────────────────────────────────────
+// ── tls/fingerprint.go ─────────────────────────────────────────────
 package tls
 
 import (
@@ -14,29 +14,45 @@ import (
 	"crypto/tls"
 )
 
-// fpEntry is one observed ClientHello fingerprint keyed by remote address.
+// fpEntry is one observed ClientHello fingerprint keyed by the exact client
+// socket (ip:port) that opened the TLS connection.
 type fpEntry struct {
 	hash string
 	seen time.Time
 }
 
 var (
-	fpMu    sync.RWMutex
-	fpByIP  = map[string]fpEntry{}
-	fpTTL   = 10 * time.Minute
+	fpMu   sync.RWMutex
+	fpByIP = map[string]fpEntry{}
+	fpTTL  = 10 * time.Minute
 )
 
+// fpKey normalises a remote address to the key the map is stored under. The
+// port is kept: two clients behind one NAT (or a browser and the dashboard's
+// own health probe on a lab box) share an IP but never a source port, so
+// keying by IP alone let one client's ClientHello overwrite the other's
+// fingerprint. http.Request.RemoteAddr carries the same ip:port the TLS
+// handshake saw, so lookup and record still line up per connection.
+func fpKey(remoteAddr string) string {
+	addr := strings.TrimSpace(remoteAddr)
+	if addr == "" {
+		return ""
+	}
+	if host, port, err := net.SplitHostPort(addr); err == nil {
+		return net.JoinHostPort(host, port)
+	}
+	return strings.Trim(addr, "[]")
+}
+
 // FingerprintFor returns the JA4-style fingerprint observed for the client at
-// remoteAddr, or "" when none has been recorded yet. The address is the
-// host:port form from http.Request.RemoteAddr; the port is stripped because a
-// browser opens a new connection per request and the port changes every time.
+// remoteAddr, or "" when none has been recorded yet.
 func FingerprintFor(remoteAddr string) string {
-	host := remoteAddr
-	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
-		host = h
+	key := fpKey(remoteAddr)
+	if key == "" {
+		return ""
 	}
 	fpMu.RLock()
-	e, ok := fpByIP[host]
+	e, ok := fpByIP[key]
 	fpMu.RUnlock()
 	if !ok || time.Since(e.seen) > fpTTL {
 		return ""
@@ -49,16 +65,27 @@ func recordFingerprint(remoteAddr string, hello *tls.ClientHelloInfo) {
 	if hello == nil || hello.Conn == nil {
 		return
 	}
-	host := remoteAddr
-	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
-		host = h
+	key := fpKey(remoteAddr)
+	if key == "" {
+		return
 	}
 	h := ja4Hash(hello)
 	if h == "" {
 		return
 	}
+	now := time.Now()
 	fpMu.Lock()
-	fpByIP[host] = fpEntry{hash: h, seen: time.Now()}
+	fpByIP[key] = fpEntry{hash: h, seen: now}
+	// Drop entries that have aged out so the map cannot grow without bound
+	// on a busy box. Cheap because the table is small and this runs per
+	// handshake only when it is already taking the write lock.
+	if len(fpByIP) > 256 {
+		for k, e := range fpByIP {
+			if now.Sub(e.seen) > fpTTL {
+				delete(fpByIP, k)
+			}
+		}
+	}
 	fpMu.Unlock()
 }
 
@@ -88,4 +115,3 @@ func ja4Hash(hello *tls.ClientHelloInfo) string {
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:8])
 }
-

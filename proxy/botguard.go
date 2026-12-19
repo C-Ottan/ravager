@@ -4,6 +4,7 @@ package proxy
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -66,6 +67,19 @@ func looksLikeBotUA(ua string) bool {
 	return false
 }
 
+// isLocalIP reports whether ip is loopback, private or link-local. A lab box
+// serves every phish host from 192.168.x.x or 127.0.0.1, where the browser,
+// the dashboard's own domain probe and any script all share one address, so
+// behavioural auto-blocking would flag the operator's own browser. Production
+// victims arrive from public addresses and are judged exactly as before.
+func isLocalIP(ip string) bool {
+	p := net.ParseIP(stripPort(strings.TrimSpace(ip)))
+	if p == nil {
+		return false
+	}
+	return p.IsLoopback() || p.IsPrivate() || p.IsLinkLocalUnicast()
+}
+
 // bgTelemetry is the payload the injected challenge script posts back.
 type bgTelemetry struct {
 	Webdriver bool   `json:"w"`
@@ -119,10 +133,10 @@ type botRecord struct {
 	// AfterLure marks a blocked fingerprint that requested a live lure path.
 	// A bot does not know the lure path, so this is the signal that a real
 	// visitor may have been turned away.
-	AfterLure bool      `json:"after_lure,omitempty"`
-	LastUA    string    `json:"last_ua"`
-	LastIP    string    `json:"last_ip"`
-	Reason    string    `json:"reason"`
+	AfterLure bool   `json:"after_lure,omitempty"`
+	LastUA    string `json:"last_ua"`
+	LastIP    string `json:"last_ip"`
+	Reason    string `json:"reason"`
 
 	// Paths is the set of distinct request paths this fingerprint has asked
 	// for, capped so a crawler cannot grow the record without bound. A real
@@ -146,9 +160,9 @@ type botRecord struct {
 // datacenter address. The limits are deliberately generous so a real visitor
 // reloading a page a few times is never caught.
 const (
-	autoHitLimit   = 25
-	autoPathLimit  = 6
-	autoPathsKept  = 24
+	autoHitLimit  = 25
+	autoPathLimit = 10
+	autoPathsKept = 24
 )
 
 // datacenterISPs matches the hosting providers scanners usually run from. A
@@ -394,7 +408,7 @@ func (s *botStore) judgeLocked(r *botRecord) {
 		r.markBlocked(false, "isp")
 		return
 	}
-	if r.Human {
+	if r.Human || isLocalIP(r.LastIP) {
 		return
 	}
 	switch {
@@ -472,6 +486,12 @@ func (s *botStore) recordPath(fp, path string) {
 	if fp == "" || path == "" || path == bgPath {
 		return
 	}
+	// One sign-in page pulls a dozen CSS/JS/image files. Counting those as
+	// distinct paths made a real browser look like a crawler, so only page
+	// paths count towards the many-paths rule.
+	if looksLikeAsset(path) {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.records[fp]
@@ -546,7 +566,6 @@ func (s *botStore) markHuman(fp string) {
 	r.LastSeen = time.Now()
 	s.saveLocked()
 }
-
 
 // rescueHuman unblocks a fingerprint that just proved itself through the gate
 // and marks it human, so the auto rules never block it again.
@@ -981,4 +1000,3 @@ func (e *Engine) handleBotGuard(w http.ResponseWriter, r *http.Request) bool {
 	w.WriteHeader(http.StatusNoContent)
 	return true
 }
-

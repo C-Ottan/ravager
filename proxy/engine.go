@@ -112,11 +112,11 @@ type reprocessState struct {
 }
 
 type geoResp struct {
-	Status      string `json:"status"`
-	Country     string `json:"country"`
-	CountryCode string `json:"countryCode"`
-	City        string `json:"city"`
-	ISP         string `json:"isp"`
+	Status      string  `json:"status"`
+	Country     string  `json:"country"`
+	CountryCode string  `json:"countryCode"`
+	City        string  `json:"city"`
+	ISP         string  `json:"isp"`
 	Lat         float64 `json:"lat"`
 	Lon         float64 `json:"lon"`
 }
@@ -1706,6 +1706,20 @@ func (e *Engine) serveSpoof(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.NotFound(w, r)
+		return
+	}
+	// A decoy that is a client-rendered app (BBC's Next.js, for one) reads the
+	// browser's own pathname to pick a route. Proxying it in-context under a
+	// lure path such as /o365-abc hands the router a route it has never heard
+	// of, and the page dies with "Application error: a client-side exception".
+	// Send the browser to the decoy's own path on the phish host instead, so
+	// the URL the router sees is the one the decoy was built for.
+	if e.spoof.base != "" && isDocumentNav(r) && !looksLikeAsset(r.URL.Path) && r.URL.Path != e.spoof.base {
+		target := "https://" + stripPort(r.Host) + e.spoof.base
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
 	e.spoofProxy.ServeHTTP(w, r)
