@@ -57,6 +57,14 @@
       "auto_filter": true
     },
     {
+      "phish_sub": "privacynotice.account",
+      "orig_sub": "privacynotice.account",
+      "domain": "microsoft.com",
+      "session": true,
+      "is_landing": false,
+      "auto_filter": true
+    },
+    {
       "phish_sub": "admin",
       "orig_sub": "admin",
       "domain": "microsoft.com",

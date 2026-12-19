@@ -1179,6 +1179,21 @@ func (e *Engine) director(req *http.Request) {
 	orig, ok := e.hostMap[phishHost]
 	port := e.hostPort[phishHost]
 	if !ok {
+		// An unmapped subdomain of a mapped host (privacynotice.account.psbvw.site
+		// for account.psbvw.site) forwards to the same subdomain upstream
+		// (privacynotice.account.microsoft.com) instead of falling back to the
+		// landing host, which 404s on paths it does not know.
+		best := ""
+		for ph, o := range e.hostMap {
+			if strings.HasSuffix(phishHost, "."+ph) && len(ph) > len(best) {
+				best = ph
+				orig = strings.TrimSuffix(phishHost, ph) + o
+				port = e.hostPort[ph]
+				ok = true
+			}
+		}
+	}
+	if !ok {
 		for _, h := range e.config.Get().ProxyHosts {
 			if h.IsLanding {
 				orig = h.Orig()

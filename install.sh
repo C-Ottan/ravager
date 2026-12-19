@@ -314,6 +314,37 @@ if [ "$UPDATE" -eq 1 ]; then
   fi
   ok "installed $BIN"
 
+  # A phishlet the operator already has must not be overwritten (it may carry
+  # their own edits), but new proxy_hosts entries the repo added have to reach
+  # it: a host the file does not name falls back to the landing host and 404s.
+  # Merge only the missing phish_sub entries, leaving every existing one alone.
+  if [ -d "$SRC_DIR/phishlets" ] && have python3; then
+    for f in "$SRC_DIR"/phishlets/*.json; do
+      [ -e "$f" ] || continue
+      dst="$PREFIX/phishlets/$(basename "$f")"
+      [ -e "$dst" ] || continue
+      python3 - "$f" "$dst" <<'PY' || true
+import json, sys
+src, dst = sys.argv[1], sys.argv[2]
+try:
+    new = json.load(open(src, encoding="utf-8"))
+    cur = json.load(open(dst, encoding="utf-8"))
+except Exception:
+    sys.exit(0)
+have = {h.get("phish_sub", "") for h in cur.get("proxy_hosts", []) if isinstance(h, dict)}
+add = [h for h in new.get("proxy_hosts", []) if isinstance(h, dict) and h.get("phish_sub", "") not in have]
+if not add:
+    sys.exit(0)
+cur.setdefault("proxy_hosts", []).extend(add)
+with open(dst, "w", encoding="utf-8") as fh:
+    json.dump(cur, fh, indent=2)
+    fh.write("\n")
+print("merged " + ", ".join(h["phish_sub"] for h in add))
+PY
+    done
+    chown "$SERVICE:$SERVICE" "$PREFIX"/phishlets/*.json 2>/dev/null || true
+  fi
+
   # Refresh the certificate helper and its sudoers rule too, so a box updated
   # from an older build gets the dashboard "Fix cert" button working.
   install_cert_helper
