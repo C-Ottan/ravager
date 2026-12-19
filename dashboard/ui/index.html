@@ -3102,7 +3102,7 @@ function emptyDraft() {
     userKey: "username", userAliases: "login,email,identifier",
     passKey: "password", passAliases: "passwd",
     tokens: [{ domain: "", keys: "" }],
-    loginPath: "/", redirect: "", unauth: "https://www.bbc.com/news",
+    loginPath: "/", redirect: "", redirectDefault: "", unauth: "https://www.bbc.com/news",
     authUrls: "/, /signin/, /_signin/",
   };
 }
@@ -3121,7 +3121,7 @@ function draftToJSON(d) {
     brand: d.brand || "",
     author: "RAVAGER",
     min_ver: "3.3.0",
-    redirect_url: d.redirect || "https://" + loginDomain + "/",
+    redirect_url: (d.redirect || "").trim(),
     unauth_url: d.unauth || "https://www.bbc.com/news",
     phish_domain: (d.domain || "").trim(),
     proxy_hosts: hosts.map((h) => ({
@@ -3177,6 +3177,7 @@ function draftFromJSON(o) {
   if (!d.tokens.length) d.tokens = [{ domain: "", keys: "" }];
   d.loginPath = (o.login && o.login.path) || "/";
   d.redirect = o.redirect_url || "";
+  d.redirectDefault = o.default_redirect_url || "";
   d.unauth = o.unauth_url || "https://www.bbc.com/news";
   d.authUrls = (o.auth_urls || []).join(", ");
   return d;
@@ -3269,9 +3270,17 @@ function builderHTML(d, doms, imported) {
       '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' +
         '<label class="block"><span class="text-[11px] text-[#9ca3af]">Login path</span><input id="pfbLoginPath" value="' + esc(d.loginPath) + '" placeholder="/" ' + FLD + "></label>" +
         '<label class="block"><span class="text-[11px] text-[#9ca3af]">Auth paths</span><input id="pfbAuthUrls" value="' + esc(d.authUrls) + '" placeholder="/, /signin/" ' + FLD + "></label>" +
-        '<label class="block"><span class="text-[11px] text-[#9ca3af]">Redirect after capture</span><input id="pfbRedirect" value="' + esc(d.redirect) + '" placeholder="https://real-site.com/" ' + FLD + "></label>" +
-        '<label class="block"><span class="text-[11px] text-[#9ca3af]">Decoy URL</span><input id="pfbUnauth" value="' + esc(d.unauth) + '" placeholder="https://www.bbc.com/news" ' + FLD + "></label>" +
       "</div>") +
+    box("Landing page",
+      '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' +
+        '<label class="block"><span class="text-[11px] text-[#9ca3af]">Redirect after capture</span>' +
+          '<input id="pfbRedirect" value="' + esc(d.redirect) + '" placeholder="' + esc(d.redirectDefault || "https://real-site.com/") + '" ' + FLD + ">" +
+          '<span class="text-[10.5px] text-[#6b7280]">Where a captured victim lands. Empty uses the file default.</span></label>' +
+        '<label class="block"><span class="text-[11px] text-[#9ca3af]">Decoy URL</span>' +
+          '<input id="pfbUnauth" value="' + esc(d.unauth) + '" placeholder="https://www.bbc.com/news" ' + FLD + ">" +
+          '<span class="text-[10.5px] text-[#6b7280]">Where a blocked or ungated visitor is sent.</span></label>' +
+      "</div>" +
+      '<div class="text-[10.5px] text-[#6b7280] mt-2">Per phishlet: every campaign answers with its own landing page.</div>') +
     '<div id="pfbErr" class="hidden text-[12px] text-[#ff8b9a]"></div>' +
   "</div>";
 }
@@ -3530,41 +3539,6 @@ RENDERERS.lures = async () => {
       '<button type="button" id="genLureBtn" class="h-[36px] px-4 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12.5px] font-semibold shadow-[0_0_16px_rgba(239,35,60,0.35)]">+ Generate Lure</button>' +
     "</div>";
 
-  // The landing page lives in the phishlet file, but nobody setting up a
-  // campaign should have to open a builder dialog to change where a captured
-  // victim ends up. One field per live phishlet, saved in place.
-  const live = DB.phishlets.filter((p) => p.enabled);
-  const landing = live.length
-    ? '<div class="eg-panel p-4">' +
-        '<div class="flex items-baseline justify-between gap-3 mb-3">' +
-          '<div class="text-[13.5px] font-semibold text-white">Landing Page</div>' +
-          '<div class="text-[11.5px] text-[#6b7280]">Sent once per capture, after the sign-in completes.</div>' +
-        "</div>" +
-        '<div class="space-y-2">' +
-        live.map((p) => {
-          // p.redirect is what the phishlet actually uses; p.redirect_custom says
-          // whether that came from this field or from the phishlet default, so a
-          // cleared field can show the value it will fall back to.
-          const custom = !!p.redirect_custom;
-          const fallback = p.redirect_default || p.redirect || "";
-          const hint = custom
-            ? '<div class="text-[10.5px] text-[#6b7280] mt-1">Default: <span class="font-mono-code">' + esc(fallback) + "</span></div>"
-            : '<div class="text-[10.5px] text-[#6b7280] mt-1">Using the default. Type a URL and save to override it.</div>';
-          return '<div class="flex flex-col sm:flex-row sm:items-start gap-2">' +
-            '<div class="sm:w-44 shrink-0 pt-2 font-mono-code text-[12px] text-[#b4b7c2]">' + esc(p.name) + "</div>" +
-            '<div class="flex-1">' +
-              '<input id="landing-' + esc(p.name) + '" value="' + esc(custom ? p.redirect : "") + '" placeholder="' + esc(fallback) + '" spellcheck="false" class="w-full h-[34px] px-2.5 rounded-md bg-[#0b0b0f] border border-[#282834] text-[12px] font-mono-code text-gray-100 focus:border-[#ef233c] focus:outline-none" />' +
-              hint +
-            "</div>" +
-            '<div class="flex items-center gap-2 sm:pt-0">' +
-              '<button type="button" data-save-landing="' + esc(p.name) + '" class="h-[34px] px-3.5 rounded-md bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-semibold">Save</button>' +
-              '<button type="button" data-reset-landing="' + esc(p.name) + '" class="h-[34px] px-3 rounded-md bg-[#16161e] hover:bg-[#1d1d27] border border-[#282834] text-gray-300 text-[12px] font-semibold' + (custom ? "" : " opacity-40 cursor-not-allowed") + '"' + (custom ? "" : " disabled") + '>Reset</button>' +
-            "</div>" +
-          "</div>";
-        }).join("") +
-        "</div></div>"
-    : "";
-
   const table = list.length
     ? '<div class="eg-panel overflow-hidden"><div class="overflow-x-auto"><table class="w-full text-left border-collapse text-[12.5px]"><thead><tr class="border-b border-[#1d1d26] text-[#9ca3af] font-medium">' +
         '<th class="py-3 pl-4 pr-2">Lure URL</th><th class="py-3 px-2">Phishlet</th><th class="py-3 px-2">Hits</th><th class="py-3 px-2">Created</th><th class="py-3 px-2">Last Hit</th><th class="py-3 pr-4 pl-2 text-right">Actions</th>' +
@@ -3594,42 +3568,13 @@ RENDERERS.lures = async () => {
         '<button type="button" id="emptyGenLure" class="mt-4 h-[36px] px-4 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12.5px] font-semibold">+ Generate Lure</button>' +
       "</div>";
 
-  return '<div class="space-y-4 anim-up">' + head + landing + table + "</div>";
+  return '<div class="space-y-4 anim-up">' + head + table + "</div>";
 };
 
 RENDERERS.after.lures = () => {
   $("genLureBtn") && $("genLureBtn").addEventListener("click", openLureDialog);
   $("batchLureBtn") && $("batchLureBtn").addEventListener("click", openLureBatchDialog);
   $("emptyGenLure") && $("emptyGenLure").addEventListener("click", openLureDialog);
-  main().querySelectorAll("[data-save-landing]").forEach((b) => b.addEventListener("click", async () => {
-    const name = b.dataset.saveLanding;
-    const field = document.getElementById("landing-" + name);
-    b.disabled = true;
-    try {
-      await post("/api/campaigns/" + encodeURIComponent(name), { redirect: field.value.trim() });
-      await loadPhishlets();
-      toast("Landing page saved for " + name);
-      await renderCurrentView();
-    } catch (e) {
-      b.disabled = false;
-      toast(e.message, "err");
-    }
-  }));
-  main().querySelectorAll("[data-reset-landing]").forEach((b) => b.addEventListener("click", async () => {
-    const name = b.dataset.resetLanding;
-    b.disabled = true;
-    try {
-      // An empty redirect is the signal to fall back to the phishlet's own
-      // default, so the reset is the same request with nothing in it.
-      await post("/api/campaigns/" + encodeURIComponent(name), { redirect: "" });
-      await loadPhishlets();
-      toast("Landing page reset to default for " + name);
-      await renderCurrentView();
-    } catch (e) {
-      b.disabled = false;
-      toast(e.message, "err");
-    }
-  }));
   main().querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => copyText(b.dataset.copy)));
   main().querySelectorAll("[data-pause]").forEach((b) => b.addEventListener("click", async () => {
     try {
