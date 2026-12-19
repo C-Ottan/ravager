@@ -4285,7 +4285,7 @@ async function inspectVictim(id) {
 }
 
 /* ── domains ───────────────────────────────────────────────── */
-RENDERERS.prime.domains = async () => { await loadDomains(); };
+RENDERERS.prime.domains = async () => { await Promise.all([loadDomains(), loadPhishlets()]); };
 
 RENDERERS.domains = async () => {
   const rows = DB.domains;
@@ -4451,14 +4451,19 @@ function cloudflareGlyph(size) {
 }
 
 function openDomainDialog() {
-  const fishes = DB.phishlets.map((f) => f.name);
+  const fishes = DB.phishlets.map((f) => ({ name: f.name, domain: f.domain || "" }));
   const body =
     '<div class="space-y-3">' +
       '<label class="block"><span class="text-[11.5px] text-[#9ca3af]">Domain</span>' +
         '<input id="domName" placeholder="login.example.com" class="mt-1 w-full h-[36px] px-3 rounded-lg bg-[#16161e] border border-[#282834] text-[12.5px] text-white focus:outline-none focus:border-[#ef233c]"></label>' +
-      '<label class="block"><span class="text-[11.5px] text-[#9ca3af]">Bind to phishlet (optional)</span>' +
-        '<select id="domFishlet" class="mt-1 w-full h-[36px] px-3 rounded-lg bg-[#16161e] border border-[#282834] text-[12.5px] text-white focus:outline-none focus:border-[#ef233c] cursor-pointer"><option value="">— none —</option>' +
-          fishes.map((f) => '<option value="' + esc(f) + '">' + esc(f) + "</option>").join("") + "</select></label>" +
+      '<label class="block"><span class="text-[11.5px] text-[#9ca3af]">Bind to phishlet</span>' +
+        '<select id="domFishlet" class="mt-1 w-full h-[36px] px-3 rounded-lg bg-[#16161e] border border-[#282834] text-[12.5px] text-white focus:outline-none focus:border-[#ef233c] cursor-pointer"><option value="">— none (check only) —</option>' +
+          fishes.map((f) => '<option value="' + esc(f.name) + '">' + esc(f.name) + (f.domain ? "  (" + esc(f.domain) + ")" : "  (unbound)") + "</option>").join("") + "</select></label>" +
+      '<div id="domCopyRow" class="hidden rounded-lg border border-[#5c3410] bg-[#2a1a08] px-3 py-2 space-y-2">' +
+        '<div id="domCopyNote" class="text-[11.5px] text-[#f8c98a]"></div>' +
+        '<label class="block"><span class="text-[11px] text-[#9ca3af]">New phishlet name</span>' +
+          '<input id="domCopyName" class="mt-1 w-full h-[32px] px-3 rounded-lg bg-[#16161e] border border-[#282834] text-[12px] text-white focus:outline-none focus:border-[#ef233c]"></label>' +
+      "</div>" +
       '<div id="domResult" class="hidden rounded-lg border px-3 py-2 text-[11.5px]"></div>' +
       '<div id="domErr" class="hidden text-[12px] text-[#ff8b9a]"></div>' +
     "</div>";
@@ -4470,17 +4475,48 @@ function openDomainDialog() {
   });
   wrap.querySelector(".js-cancel").addEventListener("click", () => wrap.remove());
 
+  const sel = wrap.querySelector("#domFishlet");
+  const copyRow = wrap.querySelector("#domCopyRow");
+  const copyNote = wrap.querySelector("#domCopyNote");
+  const copyName = wrap.querySelector("#domCopyName");
+
+  // A campaign is one phishlet file plus one domain, so binding a phishlet that
+  // already answers on a different domain means duplicating it under a new name.
+  function syncCopyRow() {
+    const f = fishes.find((x) => x.name === sel.value);
+    if (!f || !f.domain) { copyRow.classList.add("hidden"); return; }
+    copyNote.textContent = f.name + " already answers on " + f.domain + " — a copy will be created for this domain.";
+    if (!copyName.value.trim() || copyName.dataset.auto === "1") {
+      copyName.value = f.name + "-2";
+      copyName.dataset.auto = "1";
+    }
+    copyRow.classList.remove("hidden");
+  }
+  sel.addEventListener("change", syncCopyRow);
+  copyName.addEventListener("input", () => { copyName.dataset.auto = "0"; });
+
   wrap.querySelector(".js-save").addEventListener("click", async () => {
     const btn = wrap.querySelector(".js-save");
     const err = wrap.querySelector("#domErr");
     const res = wrap.querySelector("#domResult");
     err.classList.add("hidden");
     const domain = wrap.querySelector("#domName").value.trim();
-    const fish = wrap.querySelector("#domFishlet").value;
+    const fish = sel.value;
     if (!domain) { err.textContent = "Enter a domain."; err.classList.remove("hidden"); return; }
+    const existing = fishes.find((x) => x.name === fish);
+    const needsCopy = !!existing && !!existing.domain && existing.domain !== domain;
+    const newName = copyName.value.trim();
+    if (needsCopy && !newName) { err.textContent = "Name the copy."; err.classList.remove("hidden"); return; }
     btn.disabled = true; btn.textContent = "Checking…";
     try {
-      if (fish) await post("/api/campaigns/" + encodeURIComponent(fish), { domain: domain });
+      let bound = "";
+      if (fish && needsCopy) {
+        const dup = await post("/api/phishlets/" + encodeURIComponent(fish) + "/duplicate", { name: newName, domain: domain });
+        bound = (dup && dup.name) || newName;
+      } else if (fish) {
+        await post("/api/campaigns/" + encodeURIComponent(fish), { domain: domain });
+        bound = fish;
+      }
       const rep = await post("/api/domains/check", { domain: domain });
       res.className = "rounded-lg border px-3 py-2 text-[11.5px] border-[#202028] bg-[#0f0f14] space-y-1";
       const line = (k, v, ok) => '<div class="flex justify-between gap-3"><span class="text-[#9ca3af]">' + k + '</span><span class="' + (ok === true ? "text-[#10b981]" : ok === false ? "text-[#ef233c]" : "text-gray-200") + ' font-mono-code text-[11px] text-right break-all">' + esc(v) + "</span></div>";
@@ -4488,10 +4524,17 @@ function openDomainDialog() {
         line("Resolves", (rep.resolved || []).join(", ") || rep.error || "no", !!rep.resolved && rep.resolved.length) +
         line("Points here", rep.points_here ? "yes" : "no", rep.points_here) +
         line("TLS", rep.tls ? (rep.issuer || "valid") : "no handshake", rep.tls) +
-        line("Cloudflare", rep.cloudflare ? "detected" : "not detected", rep.cloudflare);
+        line("Cloudflare", rep.cloudflare ? "detected" : "not detected", rep.cloudflare) +
+        line("Bound to", bound || "nothing — check only", bound ? true : null);
       res.classList.remove("hidden");
-      toast("Domain added");
-      await loadDomains();
+      if (bound) {
+        toast("Domain bound to " + bound);
+        await loadPhishlets();
+        await loadDomains();
+        await renderCurrentView();
+      } else {
+        toast("Checked only — pick a phishlet to bind it", "info");
+      }
       btn.disabled = false; btn.textContent = "Add another";
     } catch (e) {
       err.textContent = e.message; err.classList.remove("hidden");

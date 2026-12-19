@@ -102,6 +102,7 @@ func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStor
 	s.mux.HandleFunc("GET /api/victims/{id}/cookies.txt", s.handleNetscape)
 	// A paste or upload lands a new phishlet on disk and registers it.
 	s.mux.HandleFunc("POST /api/phishlets", s.handlePhishletCreate)
+	s.mux.HandleFunc("POST /api/phishlets/{name}/duplicate", s.handlePhishletDuplicate)
 	s.mux.HandleFunc("GET /api/phishlets/{name}/raw", s.handlePhishletRaw)
 	s.mux.HandleFunc("DELETE /api/phishlets/{name}", s.handlePhishletDelete)
 	s.mux.HandleFunc("GET /api/phishlets", s.handlePhishlets)
