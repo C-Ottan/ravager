@@ -229,12 +229,28 @@ func (e *entry) summary() CertSummary {
 		return s
 	}
 	leaf := e.cert.Leaf
-	s.Issuer = leaf.Issuer.CommonName
-	if s.Issuer == "" && len(leaf.Issuer.Organization) > 0 {
-		s.Issuer = leaf.Issuer.Organization[0]
-	}
+	s.Issuer = IssuerLabel(leaf.Issuer.Organization, leaf.Issuer.CommonName)
 	s.Expires = leaf.NotAfter.Format("2006-01-02")
 	return s
+}
+
+// IssuerLabel names a certificate's issuer the way an operator reads it.
+// Let's Encrypt's intermediates carry an opaque CommonName (YE2, R10, E5) with
+// the brand in Organization, so the brand leads and the CN is kept as a suffix:
+// "Let's Encrypt YE2". A CA whose CN already is the brand is not repeated.
+func IssuerLabel(org []string, cn string) string {
+	o, c := "", strings.TrimSpace(cn)
+	if len(org) > 0 {
+		o = strings.TrimSpace(org[0])
+	}
+	switch {
+	case o != "" && c != "" && !strings.EqualFold(o, c):
+		return o + " " + c
+	case o != "":
+		return o
+	default:
+		return c
+	}
 }
 
 // Summaries lists every certificate this process serves.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ravager/proxy"
+	evintls "ravager/tls"
 )
 
 // ── phishlet creation ────────────────────────────────────────
@@ -491,10 +492,7 @@ func probeDomain(domain string) domainReport {
 			// The local certificate is what this process serves, so it wins
 			// over whatever answered on the wire.
 			if !rep.CertLocal {
-				rep.Issuer = certs[0].Issuer.CommonName
-				if rep.Issuer == "" && len(certs[0].Issuer.Organization) > 0 {
-					rep.Issuer = certs[0].Issuer.Organization[0]
-				}
+				rep.Issuer = evintls.IssuerLabel(certs[0].Issuer.Organization, certs[0].Issuer.CommonName)
 				rep.Expires = certs[0].NotAfter.Format("2006-01-02")
 			}
 			rep.Error = ""
