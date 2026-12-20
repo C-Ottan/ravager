@@ -4622,6 +4622,8 @@ RENDERERS.settings = async () => {
       "</div>" +
     "</div>";
 
+  const bgIsUpload = String(s.login_bg_url || "").startsWith("/__lbg");
+  const bgPreviewSrc = bgIsUpload ? "/api/settings/loginbg?t=" + Date.now() : (s.login_bg_url || "");
   const appearance =
     '<div class="eg-panel p-5 max-w-[640px]">' +
       eyebrow("Sign-in background", "A blurred picture behind the Microsoft card") +
@@ -4635,14 +4637,24 @@ RENDERERS.settings = async () => {
         "</button>" +
       "</div>" +
       '<div class="space-y-3">' +
-        field("setBgUrl", "Background image URL", s.login_bg_url || "", "text", "https://example.com/photo.jpg", "Any https image, or a data:image URI. It is blurred and stretched to cover the page.") +
+        '<div>' +
+          '<span class="text-[11.5px] text-[#9ca3af]">Upload image</span>' +
+          '<div class="mt-1 flex items-center gap-2">' +
+            '<input id="bgFile" type="file" accept="image/*" class="hidden">' +
+            '<button type="button" id="bgPick" class="h-[36px] px-4 rounded-lg bg-[#16161e] border border-[#282834] text-gray-200 text-[12.5px] font-semibold hover:bg-[#1d1d27]">Choose image</button>' +
+            '<span id="bgFileName" class="text-[11.5px] text-[#6b7280] truncate">' + (bgIsUpload ? "uploaded image" : "no file chosen") + "</span>" +
+            (bgIsUpload ? '<button type="button" id="bgRemove" class="h-[36px] px-3 rounded-lg bg-[#331218] border border-[#691c28] text-[#ff8b9a] text-[12px] font-semibold">Remove</button>' : "") +
+          "</div>" +
+          '<span class="block text-[10.5px] text-[#6b7280] mt-1">PNG, JPG or WebP, up to 12 MB. It is stored on the server and served from the phish host, so no external link is needed.</span>' +
+        "</div>" +
+        field("setBgUrl", "Or use an image URL", bgIsUpload ? "" : (s.login_bg_url || ""), "text", "https://example.com/photo.jpg", "Optional. Leave blank when you upload a file.") +
       "</div>" +
       '<div class="pt-4 flex gap-2">' +
         '<button type="button" id="saveBg" class="h-[38px] px-5 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-bold uppercase tracking-[0.08em] shadow-[0_0_18px_rgba(239,35,60,0.3)]">Save</button>' +
       "</div>" +
       '<div class="mt-4 rounded-xl bg-[#101014] border border-[#23232e] overflow-hidden">' +
         '<div class="text-[10.5px] uppercase tracking-[0.12em] text-[#6b7280] font-semibold px-4 pt-3 pb-2">Preview</div>' +
-        '<div id="bgPreview" class="h-[150px] bg-[#0b0b0f] bg-center bg-cover flex items-center justify-center" style="' + (s.login_bg_url ? "background-image:url(\'" + esc(s.login_bg_url) + "\')" : "") + '">' +
+        '<div id="bgPreview" class="h-[150px] bg-[#0b0b0f] bg-center bg-cover flex items-center justify-center" style="' + (bgPreviewSrc ? "background-image:url(\'" + esc(bgPreviewSrc) + "\')" : "") + '">' +
           '<div class="w-[190px] h-[110px] rounded-lg bg-white shadow-[0_10px_40px_rgba(0,0,0,.45)] flex flex-col items-center justify-center gap-1">' +
             '<div class="w-6 h-6 rounded" style="background:conic-gradient(#f25022 0 25%,#7fba00 0 50%,#00a4ef 0 75%,#ffb900 0)"></div>' +
             '<div class="text-[11px] font-semibold text-[#1b1b1b]">Sign in</div>' +
@@ -4694,10 +4706,41 @@ RENDERERS.after.settings = () => {
     const pv = $("bgPreview");
     if (pv) pv.style.backgroundImage = v ? "url('" + v.replace(/'/g, "\\'") + "')" : "";
   });
+  $("bgPick") && $("bgPick").addEventListener("click", () => { const f = $("bgFile"); if (f) f.click(); });
+  $("bgFile") && $("bgFile").addEventListener("change", async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const nm = $("bgFileName");
+    if (nm) nm.textContent = f.name;
+    const pv = $("bgPreview");
+    if (pv) pv.style.backgroundImage = "url('" + URL.createObjectURL(f) + "')";
+    try {
+      const fd = new FormData();
+      fd.append("file", f);
+      const res = await fetch("/api/settings/loginbg", { method: "POST", body: fd, credentials: "same-origin", cache: "no-store" });
+      const txt = await res.text();
+      if (!res.ok) throw new Error((txt || res.status + " " + res.statusText).trim());
+      await loadSettings();
+      toast("Background uploaded");
+      await renderCurrentView();
+    } catch (err) { toast(err.message, "err"); }
+  });
+  $("bgRemove") && $("bgRemove").addEventListener("click", async () => {
+    try {
+      await api("/api/settings/loginbg", { method: "DELETE" });
+      await loadSettings();
+      toast("Background removed");
+      await renderCurrentView();
+    } catch (err) { toast(err.message, "err"); }
+  });
   $("saveBg") && $("saveBg").addEventListener("click", async () => {
     try {
       const on = $("bgOn").getAttribute("aria-checked") === "true";
-      await saveAll({ login_bg_on: on, login_bg_url: ($("setBgUrl") || {}).value.trim() });
+      const urlField = ($("setBgUrl") || {}).value.trim();
+      // A blank URL field keeps the uploaded image in place; typing a URL
+      // replaces it.
+      const url = urlField || (String((DB.settings || {}).login_bg_url || "").startsWith("/__lbg") ? "/__lbg" : "");
+      await saveAll({ login_bg_on: on, login_bg_url: url });
     } catch (err) { toast(err.message, "err"); }
   });
   $("saveAlerts") && $("saveAlerts").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));

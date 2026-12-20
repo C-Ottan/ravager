@@ -1,6 +1,9 @@
 package proxy
 
 import (
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 )
@@ -13,6 +16,12 @@ type loginBackground struct {
 	Enabled bool
 	URL     string
 }
+
+// loginBgPath is where an uploaded background is served on the phish host.
+// The dashboard writes the bytes to data/loginbg.img and points the style at
+// this path, so the picture travels with the install instead of living on
+// some third-party host that can rate-limit or disappear.
+const loginBgPath = "/__lbg"
 
 var loginBg atomic.Value
 
@@ -38,7 +47,7 @@ func loginBackgroundStyle(rawURL string) string {
 		return ""
 	}
 	lower := strings.ToLower(u)
-	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "data:image/") {
+	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "data:image/") && !strings.HasPrefix(lower, "/") {
 		return ""
 	}
 	u = strings.NewReplacer("\r", "", "\n", "", "\\", "\\\\", `"`, `\"`, "(", `\(`, ")", `\)`).Replace(u)
@@ -87,4 +96,33 @@ func injectAfterHead(body, snippet string) string {
 	}
 	pos := i + j + 1
 	return body[:pos] + snippet + body[pos:]
+}
+
+// loginBgFile is the uploaded image on disk, relative to the data directory.
+const loginBgFile = "loginbg.img"
+
+// serveLoginBg answers the uploaded background on the phish host. It runs
+// before botguard and the lure gate so the login page can always fetch it,
+// and it is a no-op when no image has been uploaded.
+func (e *Engine) serveLoginBg(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path != loginBgPath {
+		return false
+	}
+	dir := ""
+	if e.store != nil {
+		dir = e.store.dir
+	}
+	if dir == "" {
+		http.NotFound(w, r)
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(dir, loginBgFile))
+	if err != nil {
+		http.NotFound(w, r)
+		return true
+	}
+	w.Header().Set("Content-Type", http.DetectContentType(data))
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Write(data)
+	return true
 }

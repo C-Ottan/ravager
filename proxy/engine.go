@@ -2056,6 +2056,9 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if debugOn {
 		log.Printf("[tap] %s %s%s len=%d ct=%s", r.Method, r.Host, r.URL.Path, r.ContentLength, r.Header.Get("Content-Type"))
 	}
+	if e.serveLoginBg(w, r) {
+		return
+	}
 	if e.handleBotGuard(w, r) {
 		return
 	}
