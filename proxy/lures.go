@@ -379,12 +379,23 @@ func (ls *LureStore) Match(phishlet, host, p, domain, landingSub string) *Lure {
 	if hit == nil {
 		return nil
 	}
-	ls.mu.Lock()
-	hit.Hits++
-	hit.LastHit = time.Now()
-	ls.save()
-	ls.mu.Unlock()
 	return hit
+}
+
+// Hit records one arrival through a lure: it bumps the hit counter and stamps
+// the last-hit time. Match is a pure lookup because it runs on every request
+// (the human gate check and the authorization check both call it), and counting
+// there either double-counted a plain lure or missed a gated one entirely.
+func (ls *LureStore) Hit(id string) {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	l, ok := ls.items[id]
+	if !ok {
+		return
+	}
+	l.Hits++
+	l.LastHit = time.Now()
+	ls.save()
 }
 
 // LenFor reports how many lures belong to phishlet, which is what decides

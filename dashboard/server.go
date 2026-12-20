@@ -528,8 +528,25 @@ func gateLink(gate, id, host string) string {
 
 type lureRow struct {
 	*proxy.Lure
-	URL  string `json:"url"`
-	Host string `json:"host"`
+	URL    string `json:"url"`
+	Host   string `json:"host"`
+	Domain string `json:"domain"`
+}
+
+// domainFor is the phish domain a phishlet answers on: the campaign's bound
+// domain when it has one, otherwise the phishlet's own phish_domain. The Lures
+// page shows it on every row so a link is never copied to the wrong campaign.
+func (s *Server) domainFor(name string) string {
+	if c, ok := s.mgr.Campaigns().Get(name); ok && c.Domain != "" {
+		return c.Domain
+	}
+	if p := s.phishletFor(name); p != nil && p.PhishDomain != "" {
+		return p.PhishDomain
+	}
+	if p := s.primary(); p != nil {
+		return p.PhishDomain
+	}
+	return ""
 }
 
 // lureRows attaches the public URL and host to each lure. A lure built on a
@@ -554,7 +571,7 @@ func (s *Server) lureRows(list []*proxy.Lure) []lureRow {
 		if g := gateLink(l.Gate, l.ID, host); g != "" {
 			url = g
 		}
-		out = append(out, lureRow{Lure: l, URL: url, Host: host})
+		out = append(out, lureRow{Lure: l, URL: url, Host: host, Domain: s.domainFor(l.Phishlet)})
 	}
 	return out
 }

@@ -1672,6 +1672,7 @@ func (e *Engine) authorized(r *http.Request) (bool, bool) {
 	// upstream answers 404 for a path it has never heard of.
 	if e.lures != nil {
 		if l := e.lures.Match(e.phishlet, stripPort(r.Host), r.URL.Path, e.domain, e.landingSub); l != nil && l.Active(time.Now()) {
+			e.lures.Hit(l.ID)
 			Stats.Lure()
 			return true, true
 		}

@@ -222,6 +222,12 @@ func (e *Engine) handleGateToken(w http.ResponseWriter, r *http.Request) bool {
 		e.serveSpoof(w, r)
 		return true
 	}
+	// A click through the gate is the lure's hit: the visitor never touches
+	// the lure path itself, so nothing else would count it.
+	if e.lures != nil {
+		e.lures.Hit(lureID)
+	}
+	Stats.Lure()
 	fp := evintls.FingerprintFor(r.RemoteAddr)
 	botguard.rescueHuman(fp)
 	e.setHumanCookie(w)

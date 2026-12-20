@@ -1974,9 +1974,12 @@ function dateOf(iso) {
   return mon + " " + d.getDate() + ", " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
 }
 function agoOf(iso) {
-  if (!iso) return "—";
+  if (!iso) return "-";
   const d = new Date(iso);
-  if (isNaN(d)) return "—";
+  if (isNaN(d)) return "-";
+  // A lure that has never been hit carries Go's zero time (year 1), which
+  // would otherwise read as "739989d ago".
+  if (d.getFullYear() < 2000) return "-";
   const s = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
   if (s < 60) return s + "s ago";
   if (s < 3600) return Math.floor(s / 60) + "m ago";
@@ -2460,11 +2463,26 @@ function analyticsMap(geo) {
   const pts = geo || [];
   const w = 1000, h = 500;
   const xy = (lat, lon) => [((Number(lon) + 180) / 360) * w, ((90 - Number(lat)) / 180) * h];
+  // Several victims share one city, so their dots would stack into a single
+  // mark. Each duplicate is fanned out on a golden-angle spiral around the
+  // real coordinate: the newest stays dead centre, the rest ring it, every one
+  // still its own clickable point.
+  const seen = {};
   let dots = "";
   pts.forEach((g, i) => {
     const [x, y] = xy(g.lat, g.lon);
     if (!isFinite(x) || !isFinite(y)) return;
-    const cx = x.toFixed(1), cy = y.toFixed(1);
+    const key = Math.round(x / 3) + ":" + Math.round(y / 3);
+    const n = seen[key] || 0;
+    seen[key] = n + 1;
+    let px = x, py = y;
+    if (n > 0) {
+      const rad = 7 * Math.sqrt(n);
+      const ang = n * 2.399963;
+      px = x + rad * Math.cos(ang);
+      py = y + rad * Math.sin(ang);
+    }
+    const cx = px.toFixed(1), cy = py.toFixed(1);
     const col = dotColor(g.cc, i);
     // Negative begin offsets stagger the pulse so the map shimmers instead of
     // blinking in unison.
@@ -2472,7 +2490,7 @@ function analyticsMap(geo) {
     const big = i === 0;
     const core = big ? 4.6 : 3.4;
     const halo = big ? 26 : 18;
-    dots += '<g class="map-dot" data-i="' + i + '" style="cursor:pointer">' +
+    dots += '<g class="map-dot" data-i="' + i + '" style="cursor:pointer;pointer-events:auto">' +
       '<circle cx="' + cx + '" cy="' + cy + '" r="' + halo + '" fill="' + col + '" opacity="0.14">' +
         '<animate attributeName="r" values="' + (big ? 12 : 8) + ";" + halo + ";" + (big ? 12 : 8) + '" dur="2.6s" begin="' + off + '" repeatCount="indefinite"/>' +
         '<animate attributeName="opacity" values="0.34;0.05;0.34" dur="2.6s" begin="' + off + '" repeatCount="indefinite"/>' +
@@ -2485,7 +2503,7 @@ function analyticsMap(geo) {
       "</g>";
   });
   return (
-    '<svg id="mapSvg" viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="xMidYMid meet" class="w-full h-full select-none">' +
+    '<svg id="mapSvg" viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="xMidYMid meet" class="w-full h-full select-none" style="pointer-events:none">' +
       "<defs>" +
         '<radialGradient id="mapGlow" cx="50%" cy="50%" r="70%"><stop offset="0%" stop-color="#1b2a33" stop-opacity="0.55"/><stop offset="100%" stop-color="#0b0b10" stop-opacity="0"/></radialGradient>' +
       "</defs>" +
@@ -2590,7 +2608,11 @@ RENDERERS.dashboard = async () => {
           ["24h", "7d", "30d"].map((r) => '<option value="' + r + '"' + (DB.range === r ? " selected" : "") + ">" + ({ "24h": "Last 24 Hours", "7d": "Last 7 Days", "30d": "Last 30 Days" }[r]) + "</option>").join("") +
         "</select>" +
       "</div>" +
-      '<div class="relative w-full flex-1 min-h-[220px] rounded-xl bg-[#0b0b10] border border-[#1a1a22] overflow-hidden" id="analyticsMap">' + analyticsMap(geo) +
+      '<div class="relative w-full flex-1 min-h-[220px] rounded-xl bg-[#0b0b10] border border-[#1a1a22] overflow-hidden" id="analyticsMap">' +
+        // The traffic chart is painted over the bottom of the map. The dots
+        // live in their own layer above it and only the dots take the pointer,
+        // so a victim near the bottom edge is still clickable.
+        '<div class="absolute inset-0 pointer-events-none" style="z-index:5">' + analyticsMap(geo) + "</div>" +
         '<div class="absolute inset-x-0 bottom-0 h-[42%] min-h-[150px] pointer-events-none" id="analyticsChart">' +
           '<div class="absolute inset-x-0 top-0 flex items-center justify-between px-3 pt-1.5 pointer-events-none">' +
             '<span class="text-[11.5px] font-semibold text-[#d1d5db]">Current traffic (req/s)</span>' +
@@ -2602,7 +2624,7 @@ RENDERERS.dashboard = async () => {
           '<div class="absolute inset-x-0 bottom-0 top-[22px] pointer-events-auto" id="trafficChart">' + analyticsChart(o.traffic) + "</div>" +
         "</div>" +
         '<div id="mapTip" class="pointer-events-none absolute z-30 hidden -translate-x-1/2 -translate-y-[calc(100%+10px)] rounded-lg bg-[#0b0b10]/92 border border-[#2a2a36] px-2.5 py-1.5 text-[11.5px] font-semibold text-white whitespace-nowrap shadow-xl"></div>' +
-        '<div id="mapPop" class="hidden absolute z-40 w-[250px] -translate-x-1/2 rounded-xl bg-[#0d0d13]/88 backdrop-blur-md border border-[#2a2a36] p-3 shadow-2xl"></div>' +
+        '<div id="mapPop" class="hidden absolute z-40 w-[250px] -translate-x-1/2 rounded-xl bg-[#0d0d13]/88 backdrop-blur-md border border-[#2a2a36] p-3 shadow-2xl overflow-y-auto" style="max-height:calc(100% - 16px)"></div>' +
       "</div>" +
     "</div>";
 
@@ -2872,11 +2894,14 @@ function attachMapHover() {
     const half = el === pop ? 130 : 90;
     el.style.left = Math.max(half, Math.min(box.width - half, sx)) + "px";
     if (el === pop) {
-      // A dot near the bottom of the map would push the card off the edge, so
-      // the card opens upward from the dot whenever it does not fit below.
+      // The card opens upward when it does not fit below the dot, and is then
+      // clamped so its bottom edge can never fall past the map box: a dot at
+      // the very bottom of the map still shows the whole card.
       const h = el.offsetHeight || 220;
       const below = sy + 14;
-      el.style.top = (below + h > box.height - 8 ? Math.max(8, sy - h - 14) : below) + "px";
+      let top = below + h > box.height - 8 ? sy - h - 14 : below;
+      top = Math.min(top, box.height - h - 8);
+      el.style.top = Math.max(8, top) + "px";
       return;
     }
     el.style.top = Math.max(60, Math.min(box.height - 10, sy)) + "px";
@@ -3541,7 +3566,7 @@ RENDERERS.lures = async () => {
 
   const table = list.length
     ? '<div class="eg-panel overflow-hidden"><div class="overflow-x-auto"><table class="w-full text-left border-collapse text-[12.5px]"><thead><tr class="border-b border-[#1d1d26] text-[#9ca3af] font-medium">' +
-        '<th class="py-3 pl-4 pr-2">Lure URL</th><th class="py-3 px-2">Phishlet</th><th class="py-3 px-2">Hits</th><th class="py-3 px-2">Created</th><th class="py-3 px-2">Last Hit</th><th class="py-3 pr-4 pl-2 text-right">Actions</th>' +
+        '<th class="py-3 pl-4 pr-2">Lure URL</th><th class="py-3 px-2">Phishlet</th><th class="py-3 px-2">Domain</th><th class="py-3 px-2">Hits</th><th class="py-3 px-2">Created</th><th class="py-3 px-2">Last Hit</th><th class="py-3 pr-4 pl-2 text-right">Actions</th>' +
       "</tr></thead><tbody class=\"divide-y divide-[#181820]\">" +
       list.map((l) => {
         const isActive = !l.paused_till || new Date(l.paused_till) < new Date();
@@ -3552,6 +3577,7 @@ RENDERERS.lures = async () => {
             '<button type="button" data-copy="' + esc(l.url || "") + '" class="shrink-0 w-6 h-6 rounded bg-[#16161e] border border-[#282834] text-[#9ca3af] hover:text-white text-[11px]">⧉</button>' +
           "</div></td>" +
           '<td class="py-2.5 px-2"><span class="flex items-center gap-2">' + brandIcon(brand, 13) + esc(l.phishlet) + "</span></td>" +
+          '<td class="py-2.5 px-2"><span class="font-mono-code text-[11.5px] text-[#9ca3af]">' + esc(l.domain || "-") + "</span></td>" +
           '<td class="py-2.5 px-2 font-semibold text-white">' + (l.hits || 0) + "</td>" +
           '<td class="py-2.5 px-2 text-[11.5px] text-[#9ca3af] whitespace-nowrap">' + dateOf(l.created) + "</td>" +
           '<td class="py-2.5 px-2 text-[11.5px] text-[#9ca3af] whitespace-nowrap">' + agoOf(l.last_hit) + "</td>" +
