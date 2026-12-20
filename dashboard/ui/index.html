@@ -4528,6 +4528,7 @@ const SET_TABS = [
   ["account", "Account", '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'],
   ["2fa", "2FA", '<path d="M12 2 4 5.5v6.2c0 5.2 3.4 10 8 11.3 4.6-1.3 8-6.1 8-11.3V5.5L12 2Z"/>'],
   ["telegram", "Telegram", '<path d="M22 3 2 10.5l6 2.2L10 20l4-5.5 6 3L22 3Z"/>'],
+  ["appearance", "Appearance", '<path d="M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4a5 5 0 0 0 5-5 4 4 0 0 0-4-4h-5Z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16.5" cy="10.5" r="1"/>'],
 ];
 
 RENDERERS.settings = async () => {
@@ -4621,7 +4622,36 @@ RENDERERS.settings = async () => {
       "</div>" +
     "</div>";
 
-  const bodies = { account: account, "2fa": twofa, telegram: telegram };
+  const appearance =
+    '<div class="eg-panel p-5 max-w-[640px]">' +
+      eyebrow("Sign-in background", "A blurred picture behind the Microsoft card") +
+      '<div class="flex items-center justify-between gap-3 rounded-xl bg-[#101014] border border-[#23232e] px-4 py-3.5 mb-4">' +
+        '<div class="min-w-0">' +
+          '<div class="text-[12.5px] text-gray-200 font-semibold">Show background</div>' +
+          '<div class="text-[11px] text-[#6b7280] mt-0.5">Painted on the login hosts only. Off = plain white page.</div>' +
+        "</div>" +
+        '<button type="button" id="bgOn" role="switch" aria-checked="' + (s.login_bg_on ? "true" : "false") + '" class="relative shrink-0 w-[52px] h-[30px] rounded-full transition-colors ' + (s.login_bg_on ? "bg-[#ef233c]" : "bg-[#2a2a36]") + '">' +
+          '<span id="bgKnob" class="absolute top-[3px] w-[24px] h-[24px] rounded-full bg-white transition-all ' + (s.login_bg_on ? "left-[25px]" : "left-[3px]") + '"></span>' +
+        "</button>" +
+      "</div>" +
+      '<div class="space-y-3">' +
+        field("setBgUrl", "Background image URL", s.login_bg_url || "", "text", "https://example.com/photo.jpg", "Any https image, or a data:image URI. It is blurred and stretched to cover the page.") +
+      "</div>" +
+      '<div class="pt-4 flex gap-2">' +
+        '<button type="button" id="saveBg" class="h-[38px] px-5 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-bold uppercase tracking-[0.08em] shadow-[0_0_18px_rgba(239,35,60,0.3)]">Save</button>' +
+      "</div>" +
+      '<div class="mt-4 rounded-xl bg-[#101014] border border-[#23232e] overflow-hidden">' +
+        '<div class="text-[10.5px] uppercase tracking-[0.12em] text-[#6b7280] font-semibold px-4 pt-3 pb-2">Preview</div>' +
+        '<div id="bgPreview" class="h-[150px] bg-[#0b0b0f] bg-center bg-cover flex items-center justify-center" style="' + (s.login_bg_url ? "background-image:url(\'" + esc(s.login_bg_url) + "\')" : "") + '">' +
+          '<div class="w-[190px] h-[110px] rounded-lg bg-white shadow-[0_10px_40px_rgba(0,0,0,.45)] flex flex-col items-center justify-center gap-1">' +
+            '<div class="w-6 h-6 rounded" style="background:conic-gradient(#f25022 0 25%,#7fba00 0 50%,#00a4ef 0 75%,#ffb900 0)"></div>' +
+            '<div class="text-[11px] font-semibold text-[#1b1b1b]">Sign in</div>' +
+          "</div>" +
+        "</div>" +
+      "</div>" +
+    "</div>";
+
+  const bodies = { account: account, "2fa": twofa, telegram: telegram, appearance: appearance };
   const body = bodies[SET_TAB.tab] || account;
 
   return '<div class="anim-up flex-1 min-h-0 flex flex-col gap-4">' +
@@ -4653,6 +4683,23 @@ RENDERERS.after.settings = () => {
   };
 
   $("saveProfile") && $("saveProfile").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
+  $("bgOn") && $("bgOn").addEventListener("click", () => {
+    const on = $("bgOn").getAttribute("aria-checked") !== "true";
+    $("bgOn").setAttribute("aria-checked", on ? "true" : "false");
+    $("bgOn").className = "relative shrink-0 w-[52px] h-[30px] rounded-full transition-colors " + (on ? "bg-[#ef233c]" : "bg-[#2a2a36]");
+    $("bgKnob").className = "absolute top-[3px] w-[24px] h-[24px] rounded-full bg-white transition-all " + (on ? "left-[25px]" : "left-[3px]");
+  });
+  $("setBgUrl") && $("setBgUrl").addEventListener("input", (e) => {
+    const v = e.target.value.trim();
+    const pv = $("bgPreview");
+    if (pv) pv.style.backgroundImage = v ? "url('" + v.replace(/'/g, "\\'") + "')" : "";
+  });
+  $("saveBg") && $("saveBg").addEventListener("click", async () => {
+    try {
+      const on = $("bgOn").getAttribute("aria-checked") === "true";
+      await saveAll({ login_bg_on: on, login_bg_url: ($("setBgUrl") || {}).value.trim() });
+    } catch (err) { toast(err.message, "err"); }
+  });
   $("saveAlerts") && $("saveAlerts").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("testAlert") && $("testAlert").addEventListener("click", async () => {
     try {

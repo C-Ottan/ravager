@@ -781,5 +781,6 @@ func (s *Server) persistSettings() error {
 		return err
 	}
 	s.store.SetTelegramClient(proxy.NewTelegramClient(s.settings.TelegramToken, s.settings.TelegramChat))
+	proxy.SetLoginBackground(s.settings.LoginBgOn, s.settings.LoginBgURL)
 	return nil
 }
