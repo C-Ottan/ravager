@@ -45,9 +45,11 @@ func TestO365PasskeyScriptSource(t *testing.T) {
 	for _, want := range []string{
 		"__evPk",
 		"data-test-cred-id",
-		"idA_PWD_SwitchToFido",
-		"tileList",
-		"removeAttribute('data-evpk')",
+		"isUserVerifyingPlatformAuthenticatorAvailable",
+		"autocomplete*=",
+		"webauthn",
+		"sessionStorage",
+		"evpk-go",
 		"MutationObserver",
 	} {
 		if !strings.Contains(body, want) {
