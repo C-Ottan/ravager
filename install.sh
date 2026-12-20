@@ -648,8 +648,18 @@ else
     printf '%s\n' "$EMAIL" > "$PREFIX/.cert-email"
     chmod 0600 "$PREFIX/.cert-email"
     say "Ports 80/443 must be free and DNS must already point here"
+    # certbot --standalone binds :80 itself. A stock image often ships nginx
+    # (or another web server) on :80, which fails issuance with "Could not
+    # bind TCP port 80". Free the port first; the pre-hook repeats this on
+    # every renewal so a rebooted nginx cannot break the timer either.
+    if have systemctl; then
+      systemctl stop nginx >/dev/null 2>&1 || true
+    fi
+    stop_port 80
     # shellcheck disable=SC2086
     if certbot certonly --standalone --agree-tos --no-eff-email \
+        --pre-hook "systemctl stop nginx >/dev/null 2>&1 || true; systemctl stop $SERVICE >/dev/null 2>&1 || true" \
+        --post-hook "systemctl start $SERVICE >/dev/null 2>&1 || true" \
         -m "$EMAIL" --non-interactive $HOSTS -q; then
       TLS_OK=1
       ok "issued $CERT"
