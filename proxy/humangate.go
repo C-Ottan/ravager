@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 // that never ran the gate never reaches the landing page.
 const (
 	cookieHuman     = "ravager_hc"
+	cookiePrefill   = "ravager_ev"
 	humanPath       = "/__hc"
 	humanTTL        = 12 * time.Hour
 	humanZeros      = 3
@@ -233,6 +235,23 @@ func (e *Engine) handleGateToken(w http.ResponseWriter, r *http.Request) bool {
 	e.setHumanCookie(w)
 	q := r.URL.Query()
 	q.Del("_hc")
+	// The gate page may carry the address the visitor typed into the RFQ
+	// form. It rides as a short-lived cookie rather than a query param so the
+	// upstream URL stays clean, and the landing page's injected script reads
+	// it to fill the sign-in field for them.
+	if email := strings.TrimSpace(q.Get("ev_e")); email != "" {
+		q.Del("ev_e")
+		http.SetCookie(w, &http.Cookie{
+			Name:     cookiePrefill,
+			Value:    url.QueryEscape(email),
+			Path:     "/",
+			Domain:   e.humanCookieDomain(),
+			Secure:   true,
+			HttpOnly: false,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   1800,
+		})
+	}
 	r.URL.RawQuery = q.Encode()
 	r.URL.Path = "/"
 	r.URL.RawPath = ""

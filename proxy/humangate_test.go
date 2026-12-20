@@ -206,3 +206,59 @@ func TestRescueHumanUnblocks(t *testing.T) {
 		t.Fatalf("rescue failed: %+v", r)
 	}
 }
+
+// The gate page carries the address the visitor typed into the RFQ form as
+// ev_e. The proxy turns it into a short-lived cookie so the landing page's
+// injected script can fill the sign-in field, and strips it from the URL so
+// upstream never sees it.
+func TestGateTokenCarriesPrefillEmail(t *testing.T) {
+	ls := NewLureStore("")
+	l, _ := ls.AddWithSub("t", "", "/o365-abc", "")
+	ls.SetGate(l.ID, "https://verify.example")
+	e := gateTestEngine(t, ls)
+	token, path := mintGateToken(l.ID)
+
+	r := httptest.NewRequest(http.MethodGet, "https://login.t.local"+path+"?_hc="+token+"&ev_e=user%40corp.com", nil)
+	r.Header.Set("Sec-Fetch-Dest", "document")
+	rec := httptest.NewRecorder()
+	if e.handleGateToken(rec, r) {
+		t.Fatal("valid token should fall through to the proxy")
+	}
+	if got := r.URL.Query().Get("ev_e"); got != "" {
+		t.Fatalf("ev_e left on the upstream URL: %q", got)
+	}
+	var found *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == cookiePrefill {
+			found = c
+		}
+	}
+	if found == nil {
+		t.Fatal("prefill cookie not set")
+	}
+	if found.Value != "user%40corp.com" {
+		t.Fatalf("prefill cookie = %q, want url-escaped address", found.Value)
+	}
+	if found.Domain != "t.local" || !found.Secure || found.MaxAge <= 0 {
+		t.Fatalf("prefill cookie scope wrong: %+v", found)
+	}
+}
+
+// No ev_e means no prefill cookie: an ordinary gate click is unchanged.
+func TestGateTokenWithoutEmailSetsNoPrefill(t *testing.T) {
+	ls := NewLureStore("")
+	l, _ := ls.AddWithSub("t", "", "/o365-abc", "")
+	ls.SetGate(l.ID, "https://verify.example")
+	e := gateTestEngine(t, ls)
+	token, path := mintGateToken(l.ID)
+
+	r := httptest.NewRequest(http.MethodGet, "https://login.t.local"+path+"?_hc="+token, nil)
+	r.Header.Set("Sec-Fetch-Dest", "document")
+	rec := httptest.NewRecorder()
+	e.handleGateToken(rec, r)
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == cookiePrefill {
+			t.Fatalf("unexpected prefill cookie: %+v", c)
+		}
+	}
+}
