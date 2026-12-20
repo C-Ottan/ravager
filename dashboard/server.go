@@ -69,10 +69,6 @@ type Settings struct {
 	// DashboardDomain is the name the panel is reached on when it differs from
 	// the phish domain. Empty means the panel uses the phish domain.
 	DashboardDomain string `json:"dashboard_domain"`
-	// LoginBgOn paints a blurred picture behind the sign-in card on the phish
-	// hosts. LoginBgURL is the picture (any https URL or a data:image URI).
-	LoginBgOn  bool   `json:"login_bg_on"`
-	LoginBgURL string `json:"login_bg_url"`
 }
 
 func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStore) *Server {
@@ -98,7 +94,6 @@ func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStor
 	if s.settings.TelegramToken != "" {
 		store.SetTelegramClient(proxy.NewTelegramClient(s.settings.TelegramToken, s.settings.TelegramChat))
 	}
-	proxy.SetLoginBackground(s.settings.LoginBgOn, s.settings.LoginBgURL)
 
 	s.mux.HandleFunc("GET /api/victims", s.handleVictims)
 	s.mux.HandleFunc("DELETE /api/victims/{id}", s.handleDelete)
@@ -702,9 +697,6 @@ type settingsView struct {
 	SetupComplete bool   `json:"setup_complete"`
 	// PasswordSet says a password exists without saying what it is.
 	PasswordSet bool `json:"password_set"`
-	// LoginBgOn / LoginBgURL are the sign-in page background choice.
-	LoginBgOn  bool   `json:"login_bg_on"`
-	LoginBgURL string `json:"login_bg_url"`
 }
 
 func (s *Server) view() settingsView {
@@ -715,8 +707,6 @@ func (s *Server) view() settingsView {
 		TwoFactor:     s.settings.TwoFactor,
 		SetupComplete: s.settings.SetupComplete,
 		PasswordSet:   s.settings.AdminPassHash != "" || s.settings.DashboardPass != "",
-		LoginBgOn:     s.settings.LoginBgOn,
-		LoginBgURL:    s.settings.LoginBgURL,
 	}
 }
 
@@ -734,8 +724,6 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		DashboardPass *string `json:"dashboard_pass"`
 		AdminPass     *string `json:"admin_pass"`
 		TwoFactor     *bool   `json:"two_factor"`
-		LoginBgOn     *bool   `json:"login_bg_on"`
-		LoginBgURL    *string `json:"login_bg_url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
@@ -751,12 +739,6 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	// from the name pools and nothing, not even the operator, can change it.
 	if req.TwoFactor != nil {
 		s.settings.TwoFactor = *req.TwoFactor
-	}
-	if req.LoginBgOn != nil {
-		s.settings.LoginBgOn = *req.LoginBgOn
-	}
-	if req.LoginBgURL != nil {
-		s.settings.LoginBgURL = strings.TrimSpace(*req.LoginBgURL)
 	}
 	if err := s.persistSettings(); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

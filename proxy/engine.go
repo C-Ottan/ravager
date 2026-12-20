@@ -1512,13 +1512,6 @@ func (e *Engine) modifyResponse(res *http.Response) error {
 	if strings.Contains(ct, "text/html") {
 		bodyStr = reSRI.ReplaceAllString(bodyStr, "")
 		bodyStr = reMetaCSP.ReplaceAllString(bodyStr, "")
-		// The operator can paint a blurred picture behind the sign-in card.
-		// It rides on the login hosts only, and only while the toggle is on.
-		if bg := currentLoginBackground(); bg.Enabled && e.isLoginHost(origHost) {
-			if style := loginBackgroundStyle(bg.URL); style != "" {
-				bodyStr = injectAfterHead(bodyStr, style)
-			}
-		}
 		if e.injection != "" {
 			lower := strings.ToLower(bodyStr)
 			if i := strings.Index(lower, "<head"); i != -1 {
