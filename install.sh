@@ -297,6 +297,29 @@ HELPER
   ok "certificate helper installed"
 }
 
+# schedule_daily_report installs the once-a-day Telegram status report in root's
+# crontab. Called from both the fresh-install path and --update: the update
+# path exits before the install sections, so a box updated from an older build
+# never got the cron entry at all.
+schedule_daily_report() {
+  if ! have crontab; then
+    # cron is not always present on a minimal image; without it nothing fires.
+    if have apt-get; then
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cron >/dev/null 2>&1 || true
+    elif have dnf || have yum; then
+      (have dnf && dnf || yum) install -y -q cronie >/dev/null 2>&1 || true
+    fi
+    systemctl enable --now cron >/dev/null 2>&1 || systemctl enable --now crond >/dev/null 2>&1 || true
+  fi
+  if have crontab; then
+    CRON_LINE="17 8 * * * cd $PREFIX && $BIN -daily-report -log-file $LOG_DIR/ravager.log >/dev/null 2>&1"
+    ( crontab -l 2>/dev/null | grep -v 'ravager -daily-report' || true; echo "$CRON_LINE" ) | crontab -
+    ok "daily report scheduled (08:17 UTC)"
+  else
+    warn "crontab not available - daily report not scheduled"
+  fi
+}
+
 if [ "$UPDATE" -eq 1 ]; then
   if [ ! -f "$PREFIX/settings.json" ]; then
     die "no existing install at $PREFIX - run ./install.sh first"
@@ -368,6 +391,8 @@ PY
     sed -i '/^CapabilityBoundingSet=/d' "/etc/systemd/system/$SERVICE.service"
     systemctl daemon-reload
   fi
+
+  schedule_daily_report
 
   step "Restarting the service"
   stop_port 443
@@ -726,14 +751,8 @@ fi
 systemctl daemon-reload
 systemctl enable "$SERVICE" >/dev/null 2>&1 || true
 
-# A daily status report goes to Telegram: counters, health, and any error lines
-# from the last 24 hours as an attached file. The binary does the formatting;
-# cron only has to run it once a day.
-if have crontab; then
-  CRON_LINE="17 8 * * * cd $PREFIX && $BIN -daily-report -log-file $LOG_DIR/ravager.log >/dev/null 2>&1"
-  ( crontab -l 2>/dev/null | grep -v 'ravager -daily-report' || true; echo "$CRON_LINE" ) | crontab -
-  ok "daily report scheduled (08:17 UTC)"
-fi
+schedule_daily_report
+
 
 # Stop anything already holding the proxy or dashboard port so the service can
 # bind on the first try instead of failing with "address already in use".

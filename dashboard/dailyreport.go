@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -18,37 +19,87 @@ import (
 // dailyReportInterval is how often the status report is pushed to Telegram.
 const dailyReportInterval = 24 * time.Hour
 
+// dailyReportCheck is how often the loop looks at the last-sent stamp. A ticker
+// of one interval restarts its countdown on every service restart, and the
+// service restarts on every update, so a report a day never fired. The stamp
+// lives on disk, so a restart resumes the countdown instead of resetting it.
+const dailyReportCheck = 10 * time.Minute
+
+// dailyReportState is the last time a report went out.
+type dailyReportState struct {
+	LastSent time.Time `json:"last_sent"`
+}
+
+func dailyReportStatePath() string { return filepath.Join("data", "dailyreport.json") }
+
+func loadDailyReportState() dailyReportState {
+	var st dailyReportState
+	if data, err := os.ReadFile(dailyReportStatePath()); err == nil {
+		json.Unmarshal(data, &st)
+	}
+	return st
+}
+
+func saveDailyReportState(st dailyReportState) {
+	data, err := json.Marshal(st)
+	if err != nil {
+		return
+	}
+	os.MkdirAll("data", 0o755)
+	if err := os.WriteFile(dailyReportStatePath(), data, 0o600); err != nil {
+		log.Printf("[RAVAGER] daily report: save state: %v", err)
+	}
+}
+
+// dueDailyReport reports whether a report is owed: never sent, or sent more
+// than a day ago.
+func dueDailyReport(now time.Time) bool {
+	st := loadDailyReportState()
+	return st.LastSent.IsZero() || now.Sub(st.LastSent) >= dailyReportInterval
+}
+
 // StartDailyReport launches the background loop that sends a system status
 // report to Telegram once a day. It is a no-op when Telegram is not configured.
-// The first report is sent one interval after start so a restart does not spam
-// the chat.
+// The last-sent time is kept on disk, so a restart neither resets the day nor
+// sends a second copy.
 func StartDailyReport(store *proxy.DataStore, logPath string) {
 	go func() {
-		t := time.NewTicker(dailyReportInterval)
+		t := time.NewTicker(dailyReportCheck)
 		defer t.Stop()
-		for range t.C {
-			sendDailyReport(store, logPath)
+		for {
+			if dueDailyReport(time.Now()) && sendDailyReport(store, logPath) {
+				saveDailyReportState(dailyReportState{LastSent: time.Now()})
+			}
+			<-t.C
 		}
 	}()
 }
 
-// SendDailyReport builds and sends one status message. If the log contains
-// error lines from the last day they are attached as a file. Exported so the
-// -daily-report flag can run it from cron and exit.
+// SendDailyReport builds and sends one status message if one is due. If the log
+// contains error lines from the last day they are attached as a file. Exported
+// so the -daily-report flag can run it from cron and exit. The stamp is shared
+// with the in-process loop, so the two never send the same day twice.
 func SendDailyReport(store *proxy.DataStore, logPath string) {
-	sendDailyReport(store, logPath)
+	if !dueDailyReport(time.Now()) {
+		log.Printf("[RAVAGER] daily report: not due yet")
+		return
+	}
+	if sendDailyReport(store, logPath) {
+		saveDailyReportState(dailyReportState{LastSent: time.Now()})
+	}
 }
 
 // sendDailyReport builds and sends one status message. If the log contains
-// error lines from the last day they are attached as a file.
-func sendDailyReport(store *proxy.DataStore, logPath string) {
+// error lines from the last day they are attached as a file. It reports
+// whether the message went out, so the caller only stamps the state on success.
+func sendDailyReport(store *proxy.DataStore, logPath string) bool {
 	s := loadSettings()
 	if s == nil || s.TelegramToken == "" || s.TelegramChat == "" {
-		return
+		return false
 	}
 	tg := proxy.NewTelegramClient(s.TelegramToken, s.TelegramChat)
 	if tg == nil {
-		return
+		return false
 	}
 
 	snap := proxy.Stats.Snapshot()
@@ -89,13 +140,15 @@ func sendDailyReport(store *proxy.DataStore, logPath string) {
 	msg := proxy.FmtDailyReport(rep)
 	if err := tg.SendText(msg); err != nil {
 		log.Printf("[RAVAGER] daily report: %v", err)
-		return
+		return false
 	}
 	if len(rep.ErrorLines) > 0 {
 		body := []byte(strings.Join(rep.ErrorLines, "\n") + "\n")
 		name := fmt.Sprintf("ravager-errors-%s.log", time.Now().UTC().Format("20060102"))
 		tg.SendDocument(name, "📎 <b>Error log</b> — last 24 hours", body)
 	}
+	log.Printf("[RAVAGER] daily report sent")
+	return true
 }
 
 // serviceState reports whether the service is active. On systemd it asks
