@@ -247,11 +247,9 @@ func (s *Server) phishletFor(name string) *proxy.Phishlet {
 	if p := s.mgr.Phishlet(name); p != nil {
 		return p
 	}
-	data, err := os.ReadFile(filepath.Join(s.mgr.Campaigns().Dir(), name+".json"))
-	if err != nil {
-		return nil
-	}
-	p, err := proxy.ParsePhishlet(data)
+	// LoadPhishletFile merges the template in, so an idle copy still reports
+	// the hosts and brand it inherits instead of looking empty.
+	p, err := proxy.LoadPhishletFile(filepath.Join(s.mgr.Campaigns().Dir(), name+".json"))
 	if err != nil {
 		return nil
 	}

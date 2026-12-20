@@ -3122,7 +3122,7 @@ RENDERERS.after.fishlets = () => {
 // fields every login form has, and the BBC decoy for anything unrecognised.
 function emptyDraft() {
   return {
-    name: "", brand: "generic", domain: "",
+    name: "", brand: "generic", domain: "", extends: "",
     hosts: [{ sub: "login", orig: "login", domain: "", session: true, landing: true }],
     userKey: "username", userAliases: "login,email,identifier",
     passKey: "password", passAliases: "passwd",
@@ -3143,6 +3143,7 @@ function draftToJSON(d) {
   const loginDomain = hostFQDN(landing) || "example.com";
   return {
     name: d.name || "new-phishlet",
+    extends: (d.extends || "").trim() || undefined,
     brand: d.brand || "",
     author: "RAVAGER",
     min_ver: "3.3.0",
@@ -3184,6 +3185,7 @@ function draftFromJSON(o) {
   if (!o) return d;
   d.name = o.name || "";
   d.domain = o.phish_domain || "";
+  d.extends = o.extends || "";
   d.brand = (o.brand || "").trim() || "generic";
   const hosts = (o.proxy_hosts || []).map((h) => ({
     sub: h.phish_sub || "", orig: h.orig_sub || h.phish_sub || "",
@@ -3265,6 +3267,9 @@ function builderHTML(d, doms, imported) {
         '<label class="block"><span class="text-[11px] text-[#9ca3af]">Answering domain</span>' +
           '<input id="pfbDomain" list="pfbDomList" value="' + esc(d.domain) + '" placeholder="phish.example.com" ' + FLD + ' style="height:34px">' +
           '<datalist id="pfbDomList">' + doms.map((x) => '<option value="' + esc(x) + '">').join("") + "</datalist></label>" +
+        '<label class="block sm:col-span-2"><span class="text-[11px] text-[#9ca3af]">Extends template</span>' +
+          '<input id="pfbExtends" value="' + esc(d.extends || "") + '" placeholder="o365-unified" ' + FLD + ' style="height:34px">' +
+          '<span class="text-[10.5px] text-[#6b7280]">Leave empty for a standalone phishlet. Set to another phishlet\'s name to inherit its hosts, rules and tokens, so an edit to that template reaches this domain too. Only the name, domain, brand and landing page stay here.</span></label>' +
       "</div>" +
       '<div class="mt-2"><div class="text-[11px] text-[#9ca3af] mb-1">Brand mark</div>' +
         '<div class="flex flex-wrap gap-1 max-h-[104px] overflow-y-auto pr-1">' + chips + "</div></div>") +
@@ -3436,7 +3441,7 @@ async function openFishletDialog(opts) {
       const el = host.querySelector("#" + id);
       if (el) el.addEventListener("input", () => { draft[key] = el.value; draftDirty = true; });
     };
-    set("pfbName", "name"); set("pfbDomain", "domain");
+    set("pfbName", "name"); set("pfbDomain", "domain"); set("pfbExtends", "extends");
     set("pfbUserKey", "userKey"); set("pfbUserAlias", "userAliases");
     set("pfbPassKey", "passKey"); set("pfbPassAlias", "passAliases");
     set("pfbLoginPath", "loginPath"); set("pfbRedirect", "redirect");

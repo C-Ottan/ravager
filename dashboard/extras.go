@@ -293,7 +293,10 @@ func (s *Server) handlePhishletRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := filepath.Join(s.mgr.Campaigns().Dir(), name+".json")
-	data, err := os.ReadFile(path)
+	// A copy for another domain inherits its behaviour from the template, so
+	// the editor is handed the merged file: it shows the real hosts and rules,
+	// and saving it back keeps the "extends" link intact.
+	data, err := proxy.ResolvePhishletFile(path)
 	if err != nil {
 		http.Error(w, "no such phishlet", http.StatusNotFound)
 		return

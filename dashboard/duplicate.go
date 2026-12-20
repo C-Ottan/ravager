@@ -57,7 +57,7 @@ func (s *Server) handlePhishletDuplicate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	stamped, ok := rewriteIdentity(body, dst, domain)
+	stamped, ok := rewriteIdentity(body, dst, domain, src)
 	if !ok {
 		http.Error(w, "phishlet "+src+" is not valid json", http.StatusBadRequest)
 		return
@@ -95,9 +95,10 @@ func nextCopyName(dir, base string) string {
 	return base + "-copy"
 }
 
-// rewriteIdentity sets the phishlet's own name and phish_domain while leaving
-// every other value as it sits in the source file.
-func rewriteIdentity(body []byte, name, domain string) ([]byte, bool) {
+// rewriteIdentity sets the phishlet's own name and phish_domain and points it
+// at the template it was copied from, so one edit to the template reaches this
+// domain too. The copy keeps its own landing page and brand.
+func rewriteIdentity(body []byte, name, domain, base string) ([]byte, bool) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(proxy.StripJSONComments(body), &fields); err != nil {
 		return nil, false
@@ -107,6 +108,13 @@ func rewriteIdentity(body []byte, name, domain string) ([]byte, bool) {
 		return nil, false
 	}
 	fields["name"] = quotedName
+	if base != "" && base != name {
+		quotedBase, err := json.Marshal(base)
+		if err != nil {
+			return nil, false
+		}
+		fields["extends"] = quotedBase
+	}
 	if domain != "" {
 		quotedDomain, err := json.Marshal(domain)
 		if err != nil {

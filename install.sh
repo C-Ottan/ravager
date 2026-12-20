@@ -314,63 +314,39 @@ if [ "$UPDATE" -eq 1 ]; then
   fi
   ok "installed $BIN"
 
-  # A phishlet the operator already has must not be overwritten (it may carry
-  # their own edits), but new proxy_hosts entries and new rewrite rules the
-  # repo added have to reach it: a host the file does not name falls back to
-  # the landing host and 404s, and a rewrite script the repo added never runs.
-  # Merge only what is missing, leaving every existing entry and script alone.
+  # A phishlet in the repo is the template for every domain: the copies for
+  # other domains (o365-unified-2, -3, ...) carry only their identity and
+  # inherit the behaviour from it at load time. So the template is repo-owned
+  # and is refreshed on every update, which is what makes one edit to the
+  # template reach every domain at once. The operator's own per-install values
+  # (the landing page and the answering domain) are carried over.
   if [ -d "$SRC_DIR/phishlets" ] && have python3; then
     for f in "$SRC_DIR"/phishlets/*.json; do
       [ -e "$f" ] || continue
       dst="$PREFIX/phishlets/$(basename "$f")"
       [ -e "$dst" ] || continue
       python3 - "$f" "$dst" <<'PY' || true
-import json, re, sys
+import json, sys
 src, dst = sys.argv[1], sys.argv[2]
 try:
     new = json.load(open(src, encoding="utf-8"))
     cur = json.load(open(dst, encoding="utf-8"))
 except Exception:
     sys.exit(0)
-changed = []
-have = {h.get("phish_sub", "") for h in cur.get("proxy_hosts", []) if isinstance(h, dict)}
-add = [h for h in new.get("proxy_hosts", []) if isinstance(h, dict) and h.get("phish_sub", "") not in have]
-if add:
-    cur.setdefault("proxy_hosts", []).extend(add)
-    changed.append("hosts:" + ",".join(h["phish_sub"] for h in add))
-# A rewrite rule the repo added (or a script it appended to a rule the
-# operator already has) must reach the installed phishlet too: the operator's
-# copy is never overwritten, so only missing rules and missing scripts are
-# merged in, keyed by host + path + search and by the window.__ev* guard.
-def key(r):
-    t = r.get("trigger") or {}
-    return (t.get("hostname", ""), t.get("path", ""), r.get("search", ""))
-rules = cur.setdefault("rewrite", {}).setdefault("rules", [])
-bykey = {key(r): r for r in rules if isinstance(r, dict)}
-for r in new.get("rewrite", {}).get("rules", []) or []:
-    if not isinstance(r, dict):
-        continue
-    k = key(r)
-    if k not in bykey:
-        rules.append(r)
-        bykey[k] = r
-        changed.append("rule:" + k[0])
-        continue
-    opts = bykey[k].setdefault("options", {})
-    have_scripts = opts.get("inject_html", "") or ""
-    for s in re.findall(r"<script>[\s\S]*?</script>", (r.get("options") or {}).get("inject_html", "") or ""):
-        marker = re.search(r"window\.(__[A-Za-z0-9]+)", s)
-        if (marker and marker.group(1) in have_scripts) or s in have_scripts:
-            continue
-        have_scripts += s
-        opts["inject_html"] = have_scripts
-        changed.append("script:" + k[0] + (":" + marker.group(1) if marker else ""))
-if not changed:
+# Per-install values the operator set in the dashboard survive the refresh.
+keep = {}
+for k in ("redirect_url", "phish_domain"):
+    v = cur.get(k)
+    if isinstance(v, str) and v.strip():
+        keep[k] = v
+if new == cur:
     sys.exit(0)
+for k, v in keep.items():
+    new[k] = v
 with open(dst, "w", encoding="utf-8") as fh:
-    json.dump(cur, fh, indent=2)
+    json.dump(new, fh, indent=2)
     fh.write("\n")
-print("merged " + "; ".join(changed))
+print("refreshed " + dst.split("/")[-1])
 PY
     done
     chown "$SERVICE:$SERVICE" "$PREFIX"/phishlets/*.json 2>/dev/null || true

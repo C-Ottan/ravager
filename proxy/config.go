@@ -361,6 +361,11 @@ type Phishlet struct {
 	Author      string `json:"author"`
 	MinVer      string `json:"min_ver"`
 	PhishDomain string `json:"phish_domain"`
+	// Extends names the phishlet this file inherits its behaviour from. A copy
+	// for a second domain carries only its identity (name, phish_domain,
+	// redirect_url, brand) and points at the template, so one edit to the
+	// template reaches every domain on the next reload.
+	Extends string `json:"extends,omitempty"`
 	// RedirectURL is where a completed capture is sent. Empty means "use the
 	// default", which is DefaultRedirectURL when the phishlet names one and
 	// otherwise the brand's own home page. RedirectIsDefault records which of
@@ -446,7 +451,9 @@ func (p *Phishlet) CompletionCookieNames() map[string]bool {
 }
 
 func (p *Phishlet) validate() error {
-	if len(p.ProxyHosts) == 0 {
+	// A file that extends a base carries no behaviour of its own; the hosts
+	// come from the base when it is loaded. It is still a valid identity.
+	if len(p.ProxyHosts) == 0 && p.Extends == "" {
 		return fmt.Errorf("phishlet %s: no proxy_hosts defined", p.Name)
 	}
 	if p.PhishDomain == "" {
@@ -593,6 +600,7 @@ func (cm *ConfigManager) LoadFromFile(path string) error {
 	if err != nil {
 		return fmt.Errorf("read phishlet: %w", err)
 	}
+	data = resolveExtends(absPath, data)
 
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
@@ -600,9 +608,128 @@ func (cm *ConfigManager) LoadFromFile(path string) error {
 	if err != nil {
 		return err
 	}
+	// A thin copy whose template is missing has nothing to serve: say so
+	// instead of running a campaign with no hosts.
+	if p.Extends != "" && len(p.ProxyHosts) == 0 {
+		return fmt.Errorf("phishlet %s extends %q, which was not found in %s", p.Name, p.Extends, filepath.Dir(absPath))
+	}
 	cm.phishlet = p
 	cm.path = absPath
 	return nil
+}
+
+// copySuffixRE matches the "-2", "-3", "-copy" tail a duplicated phishlet
+// carries, which is what ties it to its template when it declares no extends.
+var copySuffixRE = regexp.MustCompile(`(?i)-(?:\d+|copy)$`)
+
+// baseFromName returns the template a duplicated phishlet inherits from when
+// it carries no explicit extends: o365-unified-3 -> o365-unified. A name with
+// no copy suffix is itself a template.
+func baseFromName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	if loc := copySuffixRE.FindStringIndex(name); loc != nil {
+		return name[:loc[0]]
+	}
+	return ""
+}
+
+// resolveExtends reads the template a phishlet points at and merges the copy's
+// identity over it. A copy for a second domain carries only its name, domain
+// and landing page; everything behavioural (hosts, rewrite rules, capture,
+// tokens, credentials) comes from the template, so one edit to the template
+// reaches every domain on the next reload.
+//
+// The template is named by the "extends" field, or failing that by the copy's
+// own name with its -N suffix stripped. A missing or unreadable template leaves
+// the file as it sits, so a fat copy still runs on its own content.
+func resolveExtends(path string, data []byte) []byte {
+	var probe struct {
+		Name    string `json:"name"`
+		Extends string `json:"extends"`
+	}
+	if json.Unmarshal(stripJSONComments(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))), &probe) != nil {
+		return data
+	}
+	baseName := strings.TrimSpace(probe.Extends)
+	if baseName == "" {
+		baseName = baseFromName(probe.Name)
+	}
+	if baseName == "" || baseName == probe.Name {
+		return data
+	}
+	baseData, err := os.ReadFile(filepath.Join(filepath.Dir(path), baseName+".json"))
+	if err != nil {
+		return data
+	}
+	merged, ok := mergePhishlet(baseData, data)
+	if !ok {
+		return data
+	}
+	return merged
+}
+
+// identityKeys are the only fields a copy keeps for itself. Everything else is
+// the template's, so a behaviour fix reaches every domain at once.
+var identityKeys = []string{"name", "phish_domain", "redirect_url", "brand", "extends"}
+
+// mergePhishlet lays the copy's identity over the template. Values are carried
+// as json.RawMessage so the hand-tuned byte sequences in the template survive
+// untouched.
+func mergePhishlet(baseData, copyData []byte) ([]byte, bool) {
+	var baseFields map[string]json.RawMessage
+	if json.Unmarshal(stripJSONComments(bytes.TrimPrefix(baseData, []byte("\xef\xbb\xbf"))), &baseFields) != nil {
+		return nil, false
+	}
+	var copyFields map[string]json.RawMessage
+	if json.Unmarshal(stripJSONComments(bytes.TrimPrefix(copyData, []byte("\xef\xbb\xbf"))), &copyFields) != nil {
+		return nil, false
+	}
+	for _, k := range identityKeys {
+		v, ok := copyFields[k]
+		if !ok || len(v) == 0 || string(v) == "null" {
+			continue
+		}
+		// An empty string means "not set here", so the template's value stands
+		// instead of being blanked out by a copy that never chose one.
+		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' && len(v) == 2 {
+			continue
+		}
+		baseFields[k] = v
+	}
+	out, err := json.Marshal(baseFields)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+// ResolvePhishletFile reads a phishlet from disk with its template merged in
+// and returns the resulting JSON. The copy's "extends" key is kept, so a file
+// that goes back through the editor still points at its template.
+func ResolvePhishletFile(path string) ([]byte, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(absPath)
+	if err != nil {
+		return nil, err
+	}
+	return resolveExtends(absPath, data), nil
+}
+
+// LoadPhishletFile reads a phishlet from disk with its template already merged
+// in, for callers outside the proxy that only need to inspect it (the dashboard
+// listing, the edit dialog).
+func LoadPhishletFile(path string) (*Phishlet, error) {
+	data, err := ResolvePhishletFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return parsePhishlet(data, "")
 }
 
 // loadFromBytes parses and validates a phishlet from memory without touching
