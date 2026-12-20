@@ -307,7 +307,8 @@ schedule_daily_report() {
     if have apt-get; then
       DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cron >/dev/null 2>&1 || true
     elif have dnf || have yum; then
-      (have dnf && dnf || yum) install -y -q cronie >/dev/null 2>&1 || true
+      PM=$(have dnf && echo dnf || echo yum)
+      $PM install -y -q cronie >/dev/null 2>&1 || true
     fi
     systemctl enable --now cron >/dev/null 2>&1 || systemctl enable --now crond >/dev/null 2>&1 || true
   fi
