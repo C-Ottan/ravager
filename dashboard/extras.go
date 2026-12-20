@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -784,84 +783,4 @@ func (s *Server) persistSettings() error {
 	s.store.SetTelegramClient(proxy.NewTelegramClient(s.settings.TelegramToken, s.settings.TelegramChat))
 	proxy.SetLoginBackground(s.settings.LoginBgOn, s.settings.LoginBgURL)
 	return nil
-}
-
-// handleLoginBgUpload accepts an image file for the sign-in background, writes
-// it to data/loginbg.img, points the setting at /__lbg and turns the toggle on.
-// The proxy serves the bytes from the phish host, so no external host is
-// involved and the picture cannot be rate-limited or disappear.
-func (s *Server) handleLoginBgUpload(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(12 << 20); err != nil {
-		http.Error(w, "bad upload: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	file, hdr, err := r.FormFile("file")
-	if err != nil {
-		http.Error(w, "no file", http.StatusBadRequest)
-		return
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 12<<20))
-	if err != nil {
-		http.Error(w, "read: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	if len(data) == 0 {
-		http.Error(w, "empty file", http.StatusBadRequest)
-		return
-	}
-	ct := http.DetectContentType(data)
-	if !strings.HasPrefix(ct, "image/") {
-		http.Error(w, "not an image ("+ct+")", http.StatusBadRequest)
-		return
-	}
-	if err := os.MkdirAll("data", 0o755); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := os.WriteFile(filepath.Join("data", "loginbg.img"), data, 0o644); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	s.settings.LoginBgURL = "/__lbg"
-	s.settings.LoginBgOn = true
-	if err := s.persistSettings(); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
-		"ok":    true,
-		"url":   "/__lbg",
-		"bytes": len(data),
-		"type":  ct,
-		"name":  hdr.Filename,
-		"on":    true,
-	})
-}
-
-// handleLoginBgClear removes the uploaded image and turns the background off.
-func (s *Server) handleLoginBgClear(w http.ResponseWriter, r *http.Request) {
-	os.Remove(filepath.Join("data", "loginbg.img"))
-	s.settings.LoginBgOn = false
-	s.settings.LoginBgURL = ""
-	if err := s.persistSettings(); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprint(w, `{"ok":true}`)
-}
-
-// handleLoginBgGet serves the uploaded image to the dashboard so the
-// Appearance tab can preview it without reaching the phish host.
-func (s *Server) handleLoginBgGet(w http.ResponseWriter, r *http.Request) {
-	data, err := os.ReadFile(filepath.Join("data", "loginbg.img"))
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", http.DetectContentType(data))
-	w.Header().Set("Cache-Control", "no-store")
-	w.Write(data)
 }
