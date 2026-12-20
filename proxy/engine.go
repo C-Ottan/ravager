@@ -131,12 +131,52 @@ type geoInfo struct {
 	Lon         float64
 }
 
+// selfGeo resolves the machine's own public location. A local test capture
+// arrives from a private address, which has no coordinates of its own, so
+// without this it never reaches the map. Cached: every local capture would
+// otherwise pay for the lookup.
+var (
+	selfGeoMu  sync.Mutex
+	selfGeoVal geoInfo
+	selfGeoAt  time.Time
+	selfGeoTTL = 6 * time.Hour
+	selfGeoFn  = func() geoInfo {
+		client := &http.Client{Timeout: 6 * time.Second}
+		resp, err := client.Get("http://ip-api.com/json/?fields=status,country,countryCode,city,isp,lat,lon")
+		if err != nil {
+			return geoInfo{}
+		}
+		defer resp.Body.Close()
+		var g geoResp
+		if json.NewDecoder(resp.Body).Decode(&g) != nil || g.Status != "success" {
+			return geoInfo{}
+		}
+		return geoInfo{Country: g.Country, CountryCode: g.CountryCode, City: g.City, ISP: g.ISP, Lat: g.Lat, Lon: g.Lon}
+	}
+)
+
+func selfGeo() geoInfo {
+	selfGeoMu.Lock()
+	defer selfGeoMu.Unlock()
+	if !selfGeoAt.IsZero() && time.Since(selfGeoAt) < selfGeoTTL {
+		return selfGeoVal
+	}
+	selfGeoVal = selfGeoFn()
+	selfGeoAt = time.Now()
+	return selfGeoVal
+}
+
 func fetchGeo(ip string) geoInfo {
 	// The stored address is the request's RemoteAddr, which carries the port.
 	// Parse the bare host or every public visitor looks like a loopback.
 	ip = stripPort(strings.TrimSpace(ip))
 	if parsed := net.ParseIP(ip); parsed == nil || parsed.IsPrivate() || parsed.IsLoopback() {
-		return geoInfo{Country: "Local", CountryCode: "LO", City: "Test Network", ISP: "Local network"}
+		// A private address has no location of its own. The box's own public
+		// location stands in so a local test capture still lands on the map.
+		// The labels stay "Local"/"Test Network" and the ISP stays "Local
+		// network" so botguard never mistakes the test box for a datacenter.
+		sg := selfGeo()
+		return geoInfo{Country: "Local", CountryCode: "LO", City: "Test Network", ISP: "Local network", Lat: sg.Lat, Lon: sg.Lon}
 	}
 	client := &http.Client{Timeout: 6 * time.Second}
 	resp, err := client.Get("http://ip-api.com/json/" + ip + "?fields=status,country,countryCode,city,isp,lat,lon")
@@ -220,7 +260,7 @@ func NewDataStore(dir string, tg *TelegramClient) *DataStore {
 		ds.mu.Lock()
 		var stale []struct{ id, ip string }
 		for id, v := range ds.victims {
-			if v != nil && (v.Country == "Local" || v.Country == "" || (v.Lat == 0 && v.Lon == 0)) && v.IP != "" {
+			if v != nil && (v.Country == "" || (v.Lat == 0 && v.Lon == 0)) && v.IP != "" {
 				stale = append(stale, struct{ id, ip string }{id, v.IP})
 			}
 		}
