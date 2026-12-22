@@ -41,6 +41,7 @@ sections 4 to 8. The rest of this file is the detail.
 15. [Updating](#15-updating)
 16. [Troubleshooting](#16-troubleshooting)
 17. [LAN lab setup](#17-lan-lab-setup)
+18. [Gate VPS (redirect hosting)](#18-gate-vps-redirect-hosting)
 
 ---
 
@@ -914,6 +915,171 @@ Everything else is identical: same flags, same dashboard, same lures, same
 **What does not work on Windows:** the `-dns-addr` resolver binds port 53, which
 Windows reserves for its own DNS client. On a VPS with public DNS you do not
 need it; leave it empty.
+
+---
+
+## 18. Gate VPS (redirect hosting)
+
+The lure gate is a **static HTML page** that lives on its own domain, separate
+from the phish domain. It does not need RAVAGER, Go, or a database -- just
+nginx and a certificate. One gate domain can serve any number of gate pages,
+each in its own folder, and each lure picks which page it uses.
+
+### 18.1 The layout
+
+| Domain | Role | Points at | Served by |
+|---|---|---|---|
+| `project-meridian.live` | phish domain (`login.`, `outlook.`, `teams.` ...) | panel VPS | RAVAGER |
+| `meridian-check.live` | gate domain (static pages) | gate VPS | nginx |
+
+Keep the two on separate hostnames. When the phish domain gets flagged you
+replace only that one -- the gate domain, its pages and its certificate stay
+untouched.
+
+### 18.2 DNS
+
+At the registrar, on the registrar's own nameservers (no Cloudflare):
+
+```
+# phish domain -> panel VPS
+project-meridian.live.        A     PANEL_VPS_IP
+*.project-meridian.live.      A     PANEL_VPS_IP
+
+# gate domain -> gate VPS
+meridian-check.live.          A     GATE_VPS_IP
+www.meridian-check.live.      A     GATE_VPS_IP
+```
+
+The wildcard on the phish domain covers every `phish_sub` the phishlet claims
+(19 for `o365-unified`). The gate domain needs no wildcard -- its pages are
+paths (`/g1/`, `/g2/`), not subdomains.
+
+Verify before issuing anything:
+
+```bash
+for h in project-meridian.live login.project-meridian.live meridian-check.live; do
+  printf '%-34s %s\n' "$h" "$(dig +short "$h" | tr '\n' ' ')"
+done
+```
+
+### 18.3 Phish domain on the panel VPS
+
+1. Panel -> **Domains / URLs** -> **+ Add Domain / URL**
+2. Host: `project-meridian.live` (typing `login.project-meridian.live` also
+   works -- `NormalizeBaseDomain` strips the leading `phish_sub` label)
+3. Pick the phishlet, save
+4. Row -> **Fix certificate**. The `ravager-cert` helper stops ravager, runs
+   `certbot --standalone --expand --cert-name project-meridian.live` with the
+   domain **plus every `phish_sub`** as SANs, copies the pair into
+   `/opt/ravager/certs/` and restarts ravager.
+
+Port 80 must be free while the helper runs -- it stops ravager itself, so do
+not run nginx on the panel VPS.
+
+### 18.4 Gate domain on the gate VPS
+
+Upload the gate pages, then run the setup script once. It is idempotent.
+
+```bash
+# on the gate VPS, as root
+mkdir -p /var/www/gate
+# upload the gate folders (g1/, g2/, ...) into /var/www/gate
+
+sudo sh setup-gate.sh meridian-check.live
+```
+
+`setup-gate.sh` does all of it, in order:
+
+1. installs `nginx`, `certbot`, `python3-certbot-nginx`
+2. stops any leftover `ravager` holding port 80
+3. copies the gate pages into `/var/www/gate`, fixes ownership to `www-data`
+4. writes `/etc/nginx/sites-available/meridian-check.live`:
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name meridian-check.live www.meridian-check.live;
+
+    root /var/www/gate;
+    index index.html rfq.html;
+
+    add_header X-Robots-Tag "noindex, nofollow" always;
+    add_header Cache-Control "no-store" always;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
+```
+
+5. enables the site, removes the default site, `nginx -t`, reloads
+6. opens 80/443 in `ufw` if present
+7. `certbot --nginx -d meridian-check.live -d www.meridian-check.live --redirect`
+8. enables the certbot renewal timer
+9. verifies: nginx enabled + running, DNS resolves, renewal dry-run, and
+   `https://<domain>/`, `/g1/`, `/g2/` all return 200
+
+### 18.5 Using the pages in the panel
+
+Each lure has a **Gate URL** field. Paste the page URL:
+
+```
+https://meridian-check.live/g1/
+https://meridian-check.live/g2/
+```
+
+`gateLink` appends the query itself, so the generated link becomes:
+
+```
+https://meridian-check.live/g1/?l=<lureid>&h=login.project-meridian.live
+```
+
+The `h=` parameter overrides `PHISH_HOST` inside the page, so one gate page
+serves every campaign -- a new phish domain needs no edit to the HTML.
+
+### 18.6 Adding a gate page later
+
+```bash
+sudo mkdir -p /var/www/gate/g3
+# upload index.html (or rfq.html) + its background image into it
+```
+
+No nginx reload, no certbot, no new domain. `https://meridian-check.live/g3/`
+works the moment the folder exists. Each page keeps its own image next to its
+HTML, because the CSS loads `--bg-url` relative to the page.
+
+### 18.7 Health check
+
+```bash
+sudo sh check-gate.sh meridian-check.live
+```
+
+Read-only. Checks nginx installed/enabled/running, site config valid, every
+page folder has an entry file, DNS resolves, certificate issued + expiry,
+renewal timer active, HTTPS 200 on each page, and `X-Robots-Tag` present.
+Exits non-zero if anything fails.
+
+### 18.8 What keeps it reachable
+
+| Risk | Mitigation |
+|---|---|
+| certificate expires | certbot timer, confirmed by `certbot renew --dry-run` |
+| nginx not started on reboot | `systemctl enable nginx` (done by the script) |
+| port 80/443 blocked | `ufw allow 80,443/tcp` + provider firewall |
+| domain flagged | separate gate domain + several pages to rotate |
+| registrar lapse | keep auto-renew on at the registrar |
+
+Nothing in the stack can crash on its own: nginx serves a file or it does not.
+No Go process, no database, no memory to leak.
+
+### 18.9 Obfuscation
+
+Not needed. The gate page is public by design -- anyone opening the link sees
+the HTML. The handshake JS (`sha256Hex`, `solve`, `/__hc`, `telemetry()`) is
+the contract with the proxy; obfuscating it risks breaking the proof-of-work.
+What matters is `X-Robots-Tag: noindex`, `Cache-Control: no-store`, a unique
+path per page, and a clean domain with no history.
 
 ---
 
