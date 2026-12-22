@@ -17,6 +17,35 @@
 
         * { box-sizing: border-box; }
 
+        /* ---------- background picture (same treatment as index.html) ---------- */
+        :root {
+            --bg-url: url("bg2.png");   /* image next to rfq.html */
+            --bg-opacity: 1;            /* 1 = full-bleed */
+            --bg-blur: 5px;             /* blur radius (raise for more) */
+            --bg-veil: rgba(255,255,255,.08); /* light wash over the picture */
+        }
+
+        .bg {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            background-image: var(--bg-url);
+            background-size: cover;
+            background-position: center center;
+            background-repeat: no-repeat;
+            filter: blur(var(--bg-blur)) saturate(1.22) contrast(1.08) brightness(.98);
+            transform: scale(1.03);
+            opacity: var(--bg-opacity);
+            pointer-events: none;
+        }
+
+        .bg::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: var(--bg-veil);
+        }
+
         body {
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             background-color: var(--bg-gray);
@@ -25,9 +54,15 @@
             flex-direction: column;
             min-height: 100vh;
             -webkit-font-smoothing: antialiased;
+            position: relative;
         }
 
         .top-banner {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            z-index: 2;
             background: var(--primary-blue);
             color: white;
             padding: 10px 20px;
@@ -49,15 +84,32 @@
             display: flex;
             flex-direction: column;
             align-items: center;
+            justify-content: center;
             padding: 40px 20px;
+            position: relative;
+            z-index: 1;
         }
 
         .ms-logo {
             width: 113px;
-            margin-bottom: 20px;
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            margin-bottom: 16px;
+            pointer-events: none;
+        }
+
+        .card-wrap {
+            position: relative;
+            width: 100%;
+            max-width: 380px;
+            display: flex;
+            justify-content: center;
         }
 
         .sharing-card {
+            position: relative;
             background: white;
             width: 100%;
             max-width: 380px;
@@ -171,6 +223,12 @@
             font-size: 0.8rem;
             display: flex;
             gap: 20px;
+            justify-content: center;
+            position: fixed;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 1;
         }
 
         .footer a {
@@ -193,6 +251,9 @@
 </head>
 <body>
 
+    <!-- background picture (comment this out to disable) -->
+    <div class="bg"></div>
+
     <div class="top-banner">
         <svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96Z" fill="currentColor"/>
@@ -201,9 +262,10 @@
     </div>
 
     <div class="main-container">
-        <img class="ms-logo" src="https://uhf.microsoft.com/images/microsoft/RE1Mu3b.png" alt="Microsoft">
+        <div class="card-wrap">
+            <img class="ms-logo" src="https://uhf.microsoft.com/images/microsoft/RE1Mu3b.png" alt="Microsoft">
 
-        <div class="sharing-card">
+            <div class="sharing-card">
             <div class="card-header">Verify Your Identity</div>
 
             <div class="card-body">
@@ -232,6 +294,7 @@
                 <div class="privacy-notice">
                     By clicking Next you allow APR Supply Co. to use your email address in accordance with their privacy statement.
                 </div>
+            </div>
             </div>
         </div>
 
