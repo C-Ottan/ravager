@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	cookieBG = "ravager_bg"
+	cookieBG = "_bg"
 	bgPath   = "/__bg"
 	bgTTL    = 24 * time.Hour
 )

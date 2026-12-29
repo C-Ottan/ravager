@@ -21,7 +21,7 @@ func TestLurePathWinsOverClearanceCookie(t *testing.T) {
 	}
 
 	r := httptest.NewRequest(http.MethodGet, "https://login.t.local/o365-9f3a2c", nil)
-	r.AddCookie(&http.Cookie{Name: cookieClear, Value: "1"})
+	r.AddCookie(&http.Cookie{Name: cookieClear, Value: clearValue()})
 
 	ok, viaLure := e.authorized(r)
 	if !ok {
@@ -45,7 +45,7 @@ func TestClearanceCookieGrantsAccess(t *testing.T) {
 	}
 
 	r := httptest.NewRequest(http.MethodGet, "https://login.t.local/common/oauth2/v2.0/authorize", nil)
-	r.AddCookie(&http.Cookie{Name: cookieClear, Value: "1"})
+	r.AddCookie(&http.Cookie{Name: cookieClear, Value: clearValue()})
 
 	ok, viaLure := e.authorized(r)
 	if !ok {
@@ -137,19 +137,45 @@ func TestLureMatchIsHostScoped(t *testing.T) {
 	}
 
 	landing := httptest.NewRequest(http.MethodGet, "https://login.t.local/login", nil)
-	landing.AddCookie(&http.Cookie{Name: cookieClear, Value: "1"})
+	landing.AddCookie(&http.Cookie{Name: cookieClear, Value: clearValue()})
 	ok, viaLure := e.authorized(landing)
 	if !ok || !viaLure {
 		t.Fatalf("landing lure: ok=%v viaLure=%v, want true/true", ok, viaLure)
 	}
 
 	other := httptest.NewRequest(http.MethodGet, "https://www.t.local/login", nil)
-	other.AddCookie(&http.Cookie{Name: cookieClear, Value: "1"})
+	other.AddCookie(&http.Cookie{Name: cookieClear, Value: clearValue()})
 	ok, viaLure = e.authorized(other)
 	if !ok {
 		t.Fatal("www host should pass on the clearance cookie")
 	}
 	if viaLure {
 		t.Fatal("www host matched the landing lure; its real /login path would be rewritten to /")
+	}
+}
+
+// A bare "Cookie: _ok=1" is not a clearance: the value is signed, so a scanner
+// that guesses the cookie name does not open the phishlet without the gate.
+func TestClearanceCookieMustBeSigned(t *testing.T) {
+	cm := NewConfigManager()
+	if err := cm.loadFromBytes([]byte(`{"name":"t","phish_domain":"t.local",` + baseHosts + `,
+		"lures":["/o365-9f3a2c"]}`)); err != nil {
+		t.Fatalf("load phishlet: %v", err)
+	}
+	e, err := NewEngine(cm, NewDataStore("", nil), NewLureStore(""))
+	if err != nil {
+		t.Fatalf("engine: %v", err)
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "https://login.t.local/common/oauth2/v2.0/authorize", nil)
+	r.AddCookie(&http.Cookie{Name: cookieClear, Value: "1"})
+	if ok, _ := e.authorized(r); ok {
+		t.Fatal(`unsigned clearance value "1" was accepted`)
+	}
+
+	r2 := httptest.NewRequest(http.MethodGet, "https://login.t.local/common/oauth2/v2.0/authorize", nil)
+	r2.AddCookie(&http.Cookie{Name: cookieClear, Value: clearValue()})
+	if ok, _ := e.authorized(r2); !ok {
+		t.Fatal("signed clearance value was rejected")
 	}
 }

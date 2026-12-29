@@ -25,8 +25,8 @@ import (
 // that path. The phish host accepts the path only with the token, so a crawler
 // that never ran the gate never reaches the landing page.
 const (
-	cookieHuman     = "ravager_hc"
-	cookiePrefill   = "ravager_ev"
+	cookieHuman     = "_h"
+	cookiePrefill   = "_ev"
 	humanPath       = "/__hc"
 	humanTTL        = 12 * time.Hour
 	humanZeros      = 3
