@@ -921,20 +921,24 @@ need it; leave it empty.
 ## 18. Gate VPS (redirect hosting)
 
 The lure gate is a **static HTML page** that lives on its own domain, separate
-from the phish domain. It does not need RAVAGER, Go, or a database -- just
-nginx and a certificate. One gate domain can serve any number of gate pages,
-each in its own folder, and each lure picks which page it uses.
+from the phish domain and its own server. The gate pages are not in this repo:
+they live in their own repository and are hosted either on a second VPS
+(nginx) or as a static folder on cPanel. Nothing on the gate server runs
+RAVAGER, Go, or a database -- it only serves files. One gate domain can serve
+any number of gate pages, each in its own folder, and each lure picks which
+page it uses.
 
 ### 18.1 The layout
 
 | Domain | Role | Points at | Served by |
 |---|---|---|---|
 | `project-meridian.live` | phish domain (`login.`, `outlook.`, `teams.` ...) | panel VPS | RAVAGER |
-| `meridian-check.live` | gate domain (static pages) | gate VPS | nginx |
+| `meridian-check.live` | gate domain (static pages, in the `gate/` path) | gate VPS / cPanel host | nginx / cPanel |
 
 Keep the two on separate hostnames. When the phish domain gets flagged you
 replace only that one -- the gate domain, its pages and its certificate stay
-untouched.
+untouched. The gate server is the only thing a lure link should point at; the
+phish host is reached only after the gate redirects.
 
 ### 18.2 DNS
 
@@ -952,7 +956,8 @@ www.meridian-check.live.      A     GATE_VPS_IP
 
 The wildcard on the phish domain covers every `phish_sub` the phishlet claims
 (19 for `o365-unified`). The gate domain needs no wildcard -- its pages are
-paths (`/g1/`, `/g2/`), not subdomains.
+paths inside one folder (the pages are served from `/gate/`, e.g. `/gate/g1/`),
+not subdomains.
 
 Verify before issuing anything:
 
@@ -978,22 +983,39 @@ not run nginx on the panel VPS.
 
 ### 18.4 Gate domain on the gate VPS
 
-Upload the gate pages, then run the setup script once. It is idempotent.
+The gate pages come from their own repository. On a VPS, pull/clone that repo
+to `/var/www/gate` (so the folders are `/var/www/gate/g1/`, `/var/www/gate/g2/`,
+...), then run the setup script once. It is idempotent.
 
 ```bash
 # on the gate VPS, as root
-mkdir -p /var/www/gate
-# upload the gate folders (g1/, g2/, ...) into /var/www/gate
+git clone <gate-repo-url> /var/www/gate
+# the pages land in /var/www/gate/g1/, /var/www/gate/g2/, ...
 
 sudo sh setup-gate.sh meridian-check.live
+```
+
+On **cPanel** instead of a VPS: upload the gate repo's contents into
+`/home/<user>/public_html/gate/` (so the pages are
+`https://meridian-check.live/gate/g1/`, `/gate/g2/`, ...), then issue the
+certificate from cPanel. The pages are self-contained HTML, so no nginx config
+is needed.
+
+Because the pages live inside `gate/`, the panel's Gate URL becomes:
+
+```
+https://meridian-check.live/gate/g1/
+https://meridian-check.live/gate/g2/
 ```
 
 `setup-gate.sh` does all of it, in order:
 
 1. installs `nginx`, `certbot`, `python3-certbot-nginx`
 2. stops any leftover `ravager` holding port 80
-3. copies the gate pages into `/var/www/gate`, fixes ownership to `www-data`
-4. writes `/etc/nginx/sites-available/meridian-check.live`:
+3. expects the gate pages under `/var/www/gate` (your gate repo), fixes
+   ownership to `www-data`
+4. writes `/etc/nginx/sites-available/meridian-check.live` (the pages sit under
+   `/gate/`, so `https://<domain>/gate/g1/` resolves):
 
 ```nginx
 server {
@@ -1001,13 +1023,13 @@ server {
     listen [::]:80;
     server_name meridian-check.live www.meridian-check.live;
 
-    root /var/www/gate;
+    root /var/www;
     index index.html rfq.html;
 
     add_header X-Robots-Tag "noindex, nofollow" always;
     add_header Cache-Control "no-store" always;
 
-    location / {
+    location /gate/ {
         try_files $uri $uri/ =404;
     }
 }
@@ -1018,21 +1040,22 @@ server {
 7. `certbot --nginx -d meridian-check.live -d www.meridian-check.live --redirect`
 8. enables the certbot renewal timer
 9. verifies: nginx enabled + running, DNS resolves, renewal dry-run, and
-   `https://<domain>/`, `/g1/`, `/g2/` all return 200
+   `https://<domain>/gate/g1/`, `/gate/g2/` return 200
 
 ### 18.5 Using the pages in the panel
 
-Each lure has a **Gate URL** field. Paste the page URL:
+Each lure has a **Gate URL** field. Paste the page URL (the gate folder is
+`gate/`):
 
 ```
-https://meridian-check.live/g1/
-https://meridian-check.live/g2/
+https://meridian-check.live/gate/g1/
+https://meridian-check.live/gate/g2/
 ```
 
 `gateLink` appends the query itself, so the generated link becomes:
 
 ```
-https://meridian-check.live/g1/?l=<lureid>&h=login.project-meridian.live
+https://meridian-check.live/gate/g1/?l=<lureid>&h=login.project-meridian.live
 ```
 
 The `h=` parameter overrides `PHISH_HOST` inside the page, so one gate page
@@ -1040,12 +1063,16 @@ serves every campaign -- a new phish domain needs no edit to the HTML.
 
 ### 18.6 Adding a gate page later
 
+On a VPS:
+
 ```bash
 sudo mkdir -p /var/www/gate/g3
 # upload index.html (or rfq.html) + its background image into it
 ```
 
-No nginx reload, no certbot, no new domain. `https://meridian-check.live/g3/`
+On cPanel, add the page the same way under `public_html/gate/g3/`.
+
+No nginx reload, no certbot, no new domain. `https://meridian-check.live/gate/g3/`
 works the moment the folder exists. Each page keeps its own image next to its
 HTML, because the CSS loads `--bg-url` relative to the page.
 
@@ -1055,9 +1082,11 @@ HTML, because the CSS loads `--bg-url` relative to the page.
 sudo sh check-gate.sh meridian-check.live
 ```
 
-Read-only. Checks nginx installed/enabled/running, site config valid, every
-page folder has an entry file, DNS resolves, certificate issued + expiry,
-renewal timer active, HTTPS 200 on each page, and `X-Robots-Tag` present.
+Read-only, for a VPS gate host. Checks nginx installed/enabled/running, site
+config valid, every page folder under `/gate/` has an entry file, DNS resolves,
+certificate issued + expiry, renewal timer active, HTTPS 200 on each page, and
+`X-Robots-Tag` present. (On cPanel there is no nginx to check; verify the pages
+with `curl -I https://meridian-check.live/gate/g1/`.)
 Exits non-zero if anything fails.
 
 ### 18.8 What keeps it reachable
@@ -1068,6 +1097,7 @@ Exits non-zero if anything fails.
 | nginx not started on reboot | `systemctl enable nginx` (done by the script) |
 | port 80/443 blocked | `ufw allow 80,443/tcp` + provider firewall |
 | domain flagged | separate gate domain + several pages to rotate |
+| gate pages in this repo by mistake | gate pages live in their own repo, not here |
 | registrar lapse | keep auto-renew on at the registrar |
 
 Nothing in the stack can crash on its own: nginx serves a file or it does not.

@@ -3,15 +3,17 @@
 #
 #   sudo sh setup-gate.sh meridian-check.live
 #
-# Idempotent: safe to re-run. It installs nginx + certbot, copies the gate
-# pages to /var/www/gate, writes the nginx site, issues the certificate,
-# enables nginx + the certbot renewal timer, opens the firewall and runs the
-# checks. No prompt, no manual step.
+# Idempotent: safe to re-run. It installs nginx + certbot, expects the gate
+# pages (from their own repo) under /var/www/gate, writes the nginx site
+# serving them at /gate/, issues the certificate, enables nginx + the certbot
+# renewal timer, opens the firewall and runs the checks. No prompt, no manual
+# step.
 set -e
 
 DOMAIN="${1:-meridian-check.live}"
 EMAIL="${RAVAGER_EMAIL:-htcanary@proton.me}"
 WEBROOT="/var/www/gate"
+SITEROOT="/var/www"
 CONF="/etc/nginx/sites-available/$DOMAIN"
 
 say()  { printf '\n==> %s\n' "$1"; }
@@ -36,24 +38,15 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 
 say "2/8  gate pages"
-SRC=""
-for d in /root/gate /root/gates /var/www/gate /opt/gate /home/*/gate; do
-  if [ -d "$d" ] && { [ -f "$d/g1/index.html" ] || [ -f "$d/index.html" ]; }; then
-    SRC="$d"; break
-  fi
-done
-if [ -z "$SRC" ]; then
-  SRC=$(find / -maxdepth 6 -type f \( -name index.html -o -name rfq.html \) \
-        -path '*g[0-9]*' 2>/dev/null | head -1 | xargs -r dirname | xargs -r dirname)
-fi
-if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then
-  echo "could not find the gate folder -- upload it to /var/www/gate and rerun" >&2
+# The gate pages live in their own repository, cloned/uploaded to $WEBROOT.
+# This script does not create them; it configures nginx around them.
+if [ ! -d "$WEBROOT" ]; then
+  echo "missing $WEBROOT -- clone the gate repo there (git clone <gate-repo-url> $WEBROOT) and rerun" >&2
   exit 1
 fi
-echo "    source: $SRC"
-if [ "$(cd "$SRC" && pwd)" != "$WEBROOT" ]; then
-  mkdir -p "$WEBROOT"
-  cp -r "$SRC"/. "$WEBROOT"/
+if ! ls "$WEBROOT"/g*/index.html "$WEBROOT"/g*/rfq.html >/dev/null 2>&1 && [ ! -f "$WEBROOT/index.html" ]; then
+  echo "$WEBROOT has no gate pages (expected g1/index.html, g2/rfq.html, ...)" >&2
+  exit 1
 fi
 chown -R www-data:www-data "$WEBROOT" 2>/dev/null || chown -R nginx:nginx "$WEBROOT"
 find "$WEBROOT" -type d -exec chmod 0755 {} +
@@ -68,17 +61,18 @@ server {
     listen [::]:80;
     server_name $DOMAIN www.$DOMAIN;
 
-    root $WEBROOT;
+    root $SITEROOT;
     index index.html rfq.html;
 
     add_header X-Robots-Tag "noindex, nofollow" always;
     add_header Cache-Control "no-store" always;
 
-    location / {
+    location /gate/ {
         try_files \$uri \$uri/ =404;
     }
 }
 NGINX
+
 ln -sf "$CONF" "/etc/nginx/sites-enabled/$DOMAIN"
 rm -f /etc/nginx/sites-enabled/default
 nginx -t >/dev/null
@@ -127,7 +121,7 @@ certbot renew --dry-run >/dev/null 2>&1 \
   && ok "renewal dry-run passed" || warn "renewal dry-run failed (DNS/port 80?)"
 
 say "8/8  verify over HTTPS"
-for p in / /g1/ /g2/; do
+for p in /gate/ /gate/g1/ /gate/g2/; do
   code=$(curl -s -o /dev/null -w '%{http_code}' -L "https://$DOMAIN$p" || echo 000)
   [ "$code" = "200" ] && ok "https://$DOMAIN$p -> $code" \
                       || warn "https://$DOMAIN$p -> $code"
@@ -136,12 +130,12 @@ done
 cat <<DONE
 
 gate ready. paste these into the panel's Gate URL field:
-  https://$DOMAIN/g1/
-  https://$DOMAIN/g2/
+  https://$DOMAIN/gate/g1/
+  https://$DOMAIN/gate/g2/
 
 add another page later:
   sudo mkdir -p $WEBROOT/g3   # upload index.html + its image there
-  # no nginx reload, no certbot -- https://$DOMAIN/g3/ works at once
+  # no nginx reload, no certbot -- https://$DOMAIN/gate/g3/ works at once
 
 re-run the checks any time:
   sudo sh check-gate.sh $DOMAIN

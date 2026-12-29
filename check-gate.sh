@@ -67,14 +67,14 @@ else
 fi
 
 # 7. HTTPS answers
-for p in / /g1/ /g2/; do
+for p in /gate/ /gate/g1/ /gate/g2/; do
   code=$(curl -s -o /dev/null -w '%{http_code}' -L "https://$DOMAIN$p" || echo 000)
   [ "$code" = "200" ] && ok "https://$DOMAIN$p -> $code" \
                       || bad "https://$DOMAIN$p -> $code"
 done
 
 # 8. headers
-hdr=$(curl -sI -L "https://$DOMAIN/" 2>/dev/null || true)
+hdr=$(curl -sI -L "https://$DOMAIN/gate/g1/" 2>/dev/null || true)
 echo "$hdr" | grep -qi 'x-robots-tag' \
   && ok "X-Robots-Tag present" || bad "X-Robots-Tag missing"
 
