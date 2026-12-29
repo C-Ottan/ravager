@@ -20,6 +20,7 @@ func TestSQLitePersistsVictimAndCredentials(t *testing.T) {
 	ds.UpsertCredential("v1", "a@b.test", "pw1", map[string]string{"k": "v"}, "1.2.3.4", "ua", "/login", "o365")
 	ds.UpsertSession("v1", "login.microsoftonline.com", "ESTSAUTHPERSISTENT", "TOK", "1.2.3.4", "o365", zeroTime())
 	ds.UpsertCredential("v1", "a@b.test", "pw2", nil, "1.2.3.4", "ua", "/login", "o365")
+	ds.MarkComplete(ds.victimByID("v1"))
 
 	stats := ds.SQLiteStats()
 	if stats["victims"] != 1 {
@@ -59,4 +60,3 @@ func TestSQLiteDeleteRemovesRows(t *testing.T) {
 		t.Fatalf("rows survived delete: %+v", stats)
 	}
 }
-

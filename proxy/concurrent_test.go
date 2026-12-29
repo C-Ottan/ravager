@@ -39,6 +39,9 @@ func TestConcurrentVictimsStaySeparate(t *testing.T) {
 			}
 			store.UpsertCredential(got, user, pass, nil, "1.2.3.4", "ua", "/", "t")
 			store.UpsertSession(got, ".example.test", fmt.Sprintf("TOKEN_%02d", n), "value", "1.2.3.4", "t", time.Time{})
+			// The sign-in completed: the dashboard only lists completed
+			// captures, and the alert fires on the same set.
+			store.MarkComplete(store.victimByID(got))
 		}(i)
 	}
 

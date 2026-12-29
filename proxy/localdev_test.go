@@ -67,9 +67,9 @@ func TestAssetPathsDoNotTripManyPaths(t *testing.T) {
 	}
 }
 
-// A decoy that is a client-rendered app dies when proxied under a lure path:
-// its router reads the browser's pathname. The visitor is sent to the decoy's
-// own path on the phish host instead.
+// The decoy answers at its own root and for asset-looking paths; any other
+// page path is a real 404 so a scanner sees a normal site's missing pages
+// instead of a copy of the decoy under every guessed URL.
 func TestSpoofRedirectsToDecoyPath(t *testing.T) {
 	cm := NewConfigManager()
 	if err := cm.loadFromBytes([]byte(`{"name":"t","phish_domain":"t.local",` + baseHosts + `,
@@ -80,14 +80,24 @@ func TestSpoofRedirectsToDecoyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("engine: %v", err)
 	}
+	// A guessed page path is a 404, not the decoy.
 	r := httptest.NewRequest(http.MethodGet, "https://login.t.local/logingfggfdfd", nil)
 	r.Header.Set("Sec-Fetch-Dest", "document")
 	w := httptest.NewRecorder()
 	e.serveSpoof(w, r)
-	if w.Code != http.StatusFound {
-		t.Fatalf("status = %d, want 302", w.Code)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", w.Code)
 	}
-	if loc := w.Header().Get("Location"); loc != "https://login.t.local/news" {
+
+	// The root is sent to the decoy's base path on the phish host.
+	root := httptest.NewRequest(http.MethodGet, "https://login.t.local/", nil)
+	root.Header.Set("Sec-Fetch-Dest", "document")
+	wr := httptest.NewRecorder()
+	e.serveSpoof(wr, root)
+	if wr.Code != http.StatusMovedPermanently {
+		t.Fatalf("root status = %d, want 301", wr.Code)
+	}
+	if loc := wr.Header().Get("Location"); loc != "https://login.t.local/news" {
 		t.Fatalf("Location = %q", loc)
 	}
 
@@ -96,7 +106,7 @@ func TestSpoofRedirectsToDecoyPath(t *testing.T) {
 	r2.Header.Set("Sec-Fetch-Dest", "document")
 	w2 := httptest.NewRecorder()
 	e.serveSpoof(w2, r2)
-	if w2.Code == http.StatusFound {
+	if w2.Code == http.StatusMovedPermanently || w2.Code == http.StatusFound {
 		t.Fatalf("redirect loop on decoy path: %q", w2.Header().Get("Location"))
 	}
 }

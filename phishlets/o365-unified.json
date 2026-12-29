@@ -4,7 +4,7 @@
   "author": "RAVAGER",
   "min_ver": "3.3.0",
   "redirect_url": "https://www.office.com/",
-  "unauth_url": "https://www.bbc.com/news",
+  "unauth_url": "https://example.org/",
   "phish_domain": "phish.example.com",
   "proxy_hosts": [
     {

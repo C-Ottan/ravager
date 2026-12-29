@@ -102,10 +102,13 @@ func openSQLite(dir string) *sql.DB {
 		db.Close()
 		return nil
 	}
-	// Older databases predate the map coordinates; add the columns in place.
+	// Older databases predate the map coordinates and the completion flag; add
+	// the columns in place. A duplicate-column error on an already-migrated
+	// table is harmless.
 	for _, col := range []string{"lat", "lon"} {
 		db.Exec("ALTER TABLE victims ADD COLUMN " + col + " REAL NOT NULL DEFAULT 0")
 	}
+	db.Exec("ALTER TABLE victims ADD COLUMN complete INTEGER NOT NULL DEFAULT 0")
 	return db
 }
 
@@ -117,8 +120,8 @@ func (ds *DataStore) syncVictimLocked(v *Victim) {
 	custom, _ := json.Marshal(v.Custom)
 	tokens, _ := json.Marshal(v.Tokens)
 	_, err := ds.db.Exec(`INSERT INTO victims
-		(id,name,ip,country,country_code,city,isp,lat,lon,user_agent,first_seen,last_seen,username,password,custom,phishlet,tokens,epoch,reported_epoch)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		(id,name,ip,country,country_code,city,isp,lat,lon,user_agent,first_seen,last_seen,username,password,custom,phishlet,tokens,epoch,complete,reported_epoch)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name, ip=excluded.ip, country=excluded.country,
 			country_code=excluded.country_code, city=excluded.city, isp=excluded.isp,
@@ -127,11 +130,11 @@ func (ds *DataStore) syncVictimLocked(v *Victim) {
 			last_seen=excluded.last_seen, username=excluded.username,
 			password=excluded.password, custom=excluded.custom,
 			phishlet=excluded.phishlet, tokens=excluded.tokens,
-			epoch=excluded.epoch, reported_epoch=excluded.reported_epoch`,
+			epoch=excluded.epoch, complete=excluded.complete, reported_epoch=excluded.reported_epoch`,
 		v.ID, v.Name, v.IP, v.Country, v.CountryCode, v.City, v.ISP, v.Lat, v.Lon, v.UserAgent,
 		v.FirstSeen.Format(time.RFC3339Nano), v.LastSeen.Format(time.RFC3339Nano),
 		v.Username, v.Password, string(custom), v.Phishlet, string(tokens),
-		v.Epoch, v.ReportedEpoch)
+		v.Epoch, boolToInt(v.Complete), v.ReportedEpoch)
 	if err != nil {
 		log.Printf("[RAVAGER] sqlite victim %s: %v", v.ID, err)
 	}
@@ -217,7 +220,7 @@ func (ds *DataStore) loadSQLiteVictims() int {
 		return 0
 	}
 	rows, err := ds.db.Query(`SELECT id,name,ip,country,country_code,city,isp,lat,lon,user_agent,
-		first_seen,last_seen,username,password,custom,phishlet,tokens,epoch,reported_epoch FROM victims`)
+		first_seen,last_seen,username,password,custom,phishlet,tokens,epoch,complete,reported_epoch FROM victims`)
 	if err != nil {
 		log.Printf("[RAVAGER] sqlite load: %v", err)
 		return 0
@@ -227,11 +230,13 @@ func (ds *DataStore) loadSQLiteVictims() int {
 	for rows.Next() {
 		var v Victim
 		var first, last, custom, tokens string
+		var complete int
 		if err := rows.Scan(&v.ID, &v.Name, &v.IP, &v.Country, &v.CountryCode, &v.City, &v.ISP, &v.Lat, &v.Lon,
 			&v.UserAgent, &first, &last, &v.Username, &v.Password, &custom, &v.Phishlet,
-			&tokens, &v.Epoch, &v.ReportedEpoch); err != nil {
+			&tokens, &v.Epoch, &complete, &v.ReportedEpoch); err != nil {
 			continue
 		}
+		v.Complete = complete != 0
 		v.FirstSeen, _ = time.Parse(time.RFC3339Nano, first)
 		v.LastSeen, _ = time.Parse(time.RFC3339Nano, last)
 		json.Unmarshal([]byte(custom), &v.Custom)
@@ -331,5 +336,11 @@ func (ds *DataStore) Close() {
 	}
 }
 
-var _ = fmt.Sprintf
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
 
+var _ = fmt.Sprintf

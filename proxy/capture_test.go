@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func mustURL(t *testing.T, raw string) *url.URL {
@@ -177,5 +178,22 @@ func TestCaptureTokenTriggerMethodScopes(t *testing.T) {
 
 	if v := store.victimByID("v1"); v != nil && v.Password != "" {
 		t.Fatalf("GET should not match a POST trigger, got %q", v.Password)
+	}
+}
+
+// The dashboard's "Captured Sessions" only lists a sign-in that actually
+// completed: username typed but no completion cookie seen is still in progress,
+// and must not show up as captured (nor does the alert fire for it).
+func TestGetVictimsNeedsCompletion(t *testing.T) {
+	ds := NewDataStore("", nil)
+	ds.UpsertCredential("v1", "a@b.test", "pw", nil, "1.2.3.4", "ua", "/", "t")
+	if got := ds.GetVictims(); len(got) != 0 {
+		t.Fatalf("incomplete sign-in listed as captured: %+v", got)
+	}
+	ds.UpsertSession("v1", "login.microsoftonline.com", "ESTSAUTHPERSISTENT", "TOK", "1.2.3.4", "t", time.Time{})
+	ds.MarkComplete(ds.victimByID("v1"))
+	got := ds.GetVictims()
+	if len(got) != 1 || !got[0].Complete || got[0].Username != "a@b.test" {
+		t.Fatalf("completed capture not listed: %+v", got)
 	}
 }

