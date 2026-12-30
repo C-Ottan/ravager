@@ -111,6 +111,8 @@ func NewServer(store *proxy.DataStore, mgr *proxy.Manager, lures *proxy.LureStor
 	s.mux.HandleFunc("POST /api/domains/check", s.handleDomainCheck)
 	s.mux.HandleFunc("POST /api/domains/cert", s.handleDomainCert)
 	s.mux.HandleFunc("GET /api/domains/cert", s.handleDomainCertStatus)
+	s.mux.HandleFunc("POST /api/settings/dashboard-host", s.handleApplyDashboard)
+	s.mux.HandleFunc("GET /api/settings/dashboard-host", s.handleApplyDashboardStatus)
 	s.mux.HandleFunc("GET /api/domains/reputation", s.handleDomainRepGet)
 	s.mux.HandleFunc("POST /api/domains/reputation", s.handleDomainRepCheck)
 	s.mux.HandleFunc("POST /api/victims/delete", s.handleVictimsBulkDelete)

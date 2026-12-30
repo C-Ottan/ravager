@@ -106,6 +106,63 @@ func missingFor(missing []string, domain string) []string {
 // started it dies with the process; the dashboard reads this file instead.
 const certResultPath = "data/cert-result.txt"
 
+// panelHelperPath is the root helper behind "Apply dashboard hostname". It
+// restarts the service and, when the new panel host is outside the wildcard
+// of the phish domains, re-issues the certificate first.
+const panelHelperPath = "/usr/local/bin/ravager-panel"
+
+const panelResultPath = "data/panel-result.txt"
+
+// handleApplyDashboard applies a newly saved dashboard hostname: it starts
+// the root helper detached (cert re-issue when needed + restart) and returns
+// at once. The Settings page reads panelResultPath to show the outcome.
+func (s *Server) handleApplyDashboard(w http.ResponseWriter, r *http.Request) {
+	hosts := s.expectedCertHosts()
+	certName := ""
+	for _, c := range s.mgr.Campaigns().List() {
+		if c.Domain != "" {
+			certName = strings.ToLower(strings.TrimSpace(c.Domain))
+			break
+		}
+	}
+	args := append([]string{"-n", panelHelperPath, certName, s.DashboardHost()}, hosts...)
+	cmd := exec.Command("sudo", args...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		http.Error(w, "start helper: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	go func() {
+		if err := cmd.Wait(); err != nil {
+			if cur, _ := os.ReadFile(panelResultPath); strings.Contains(string(cur), "FAILED") {
+				return
+			}
+			msg := "FAILED\npanel helper did not start: " + err.Error()
+			if s := strings.TrimSpace(stderr.String()); s != "" {
+				msg += "\n" + s
+			}
+			_ = os.WriteFile(panelResultPath, []byte(msg), 0o644)
+		}
+	}()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"started": true})
+}
+
+// handleApplyDashboardStatus reports the last panel-helper run.
+func (s *Server) handleApplyDashboardStatus(w http.ResponseWriter, r *http.Request) {
+	data, _ := os.ReadFile(panelResultPath)
+	out := strings.TrimSpace(string(data))
+	_, runErr := os.Stat("data/panel-running")
+	res := map[string]any{
+		"ok":      out != "" && !strings.Contains(out, "\nFAILED") && !strings.HasPrefix(out, "FAILED"),
+		"running": runErr == nil,
+		"output":  out,
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(res)
+}
+
 // handleDomainCert starts the root helper detached and returns at once. The
 // helper stops the service, runs certbot, copies the new pair into place and
 // starts the service again; the TLS reloader picks the pair up on its own.

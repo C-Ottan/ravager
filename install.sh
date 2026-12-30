@@ -294,7 +294,78 @@ HELPER
   chmod 0755 /usr/local/bin/ravager-cert
   echo 'ravager ALL=(root) NOPASSWD: /usr/local/bin/ravager-cert' > /etc/sudoers.d/ravager-cert
   chmod 0440 /etc/sudoers.d/ravager-cert
+  install_panel_helper
   ok "certificate helper installed"
+}
+
+# install_panel_helper writes the small root helper behind the dashboard's
+# "Apply dashboard hostname" button. Setting a new panel hostname needs two
+# root-only actions: the certificate has to include the name (only when the
+# new host is outside the wildcard of the phish domains) and the service has
+# to restart so main.go picks the new Host route up. Both are done by this
+# helper so an admin who only has the panel URL never needs a terminal.
+install_panel_helper() {
+  cat > /usr/local/bin/ravager-panel <<'HELPER'
+#!/bin/sh
+set -e
+# Same detached-unit trick as ravager-cert: the helper restarts ravager, and
+# a plain systemctl stop from inside the service cgroup would kill us too.
+if [ -z "${RAVAGER_PANEL_DETACHED:-}" ]; then
+  export RAVAGER_PANEL_DETACHED=1
+  if command -v systemd-run >/dev/null 2>&1 && systemd-run --quiet --collect \
+      --unit="ravager-panel-$$" --setenv=RAVAGER_PANEL_DETACHED=1 \
+      /usr/local/bin/ravager-panel "$@"; then
+    exit 0
+  fi
+  printf 'FAILED\ncould not start the detached panel helper (systemd-run)\n' > /opt/ravager/data/panel-result.txt
+  chown ravager:ravager /opt/ravager/data/panel-result.txt 2>/dev/null || true
+  exit 1
+fi
+RES=/opt/ravager/data/panel-result.txt
+RUN=/opt/ravager/data/panel-running
+: > "$RES"
+echo "RUNNING" > "$RUN"
+trap 'rm -f "$RUN"; chown ravager:ravager "$RES" 2>/dev/null || true' EXIT
+
+# argv: <cert-lineage-name> <dash-host> <all expected hosts...>
+CERT_NAME="$1"; shift
+HOST="$1"; shift
+if [ -n "$HOST" ]; then
+  # Is the host already covered by a certificate ravager currently serves?
+  # Ask the helper-free way: look at the last pair copied into the service
+  # tree. Wildcard names are matched by shell.
+  CERT=/opt/ravager/certs/fullchain.pem
+  COVERED=0
+  if [ -f "$CERT" ] && command -v openssl >/dev/null 2>&1; then
+    if openssl x509 -in "$CERT" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed 's/.*DNS://; s/^ *//' | while read -r n; do
+        [ -z "$n" ] && continue
+        case "$n" in
+          "$HOST") echo yes ;;
+          \*.*) suf=".${n#*.}"; case ".$HOST" in *"$suf") echo yes ;; esac ;;
+        esac
+      done | grep -qx yes; then
+      COVERED=1
+    fi
+  fi
+  if [ "$COVERED" = "0" ]; then
+    # Re-issue using the same lineage the panel names; ravager-cert does the
+    # stop/certbot/restart cycle. It restarts the service at the end, so the
+    # new dashboard_domain routing is picked up on that restart.
+    /usr/local/bin/ravager-cert "$CERT_NAME" "$@" >"$RES" 2>&1 || true
+    if ! grep -q '^FAILED$' "$RES"; then
+      echo "OK" >> "$RES"
+    fi
+    exit 0
+  fi
+fi
+# Already covered: only the restart is needed.
+systemctl restart ravager >/dev/null 2>&1 || true
+echo "OK" >> "$RES"
+HELPER
+  chown root:root /usr/local/bin/ravager-panel
+  chmod 0755 /usr/local/bin/ravager-panel
+  echo 'ravager ALL=(root) NOPASSWD: /usr/local/bin/ravager-panel' > /etc/sudoers.d/ravager-panel
+  chmod 0440 /etc/sudoers.d/ravager-panel
 }
 
 # schedule_daily_report installs the once-a-day Telegram status report in root's

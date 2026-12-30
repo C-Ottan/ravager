@@ -4585,8 +4585,8 @@ RENDERERS.settings = async () => {
         '<div class="space-y-3">' +
           field("setDashDomain", "Dashboard hostname", s.dashboard_domain || "", "text", "panel.example.com", "A hostname pointed at this server. Blank keeps the panel on the phish host (port 8443).") +
         "</div>" +
-        '<div class="mt-auto pt-4"><button type="button" id="saveDash" class="h-[38px] px-5 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-bold uppercase tracking-[0.08em] shadow-[0_0_18px_rgba(239,35,60,0.3)]">Save hostname</button>' +
-        '<span class="ml-3 text-[11px] text-[#6b7280]">Takes effect on the next restart of the service.</span></div>' +
+        '<div class="mt-auto pt-4 flex items-center"><button type="button" id="saveDash" class="h-[38px] px-5 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-bold uppercase tracking-[0.08em] shadow-[0_0_18px_rgba(239,35,60,0.3)]">Apply hostname</button>' +
+        '<span id="dashStatus" class="ml-3 text-[11px] text-[#6b7280]">Saves the hostname; the service restarts and the certificate is re-issued if needed.</span></div>' +
       "</div>" +
       '<div class="eg-panel p-5 flex flex-col">' +
         eyebrow("Password change", "Change your password") +
@@ -4662,7 +4662,22 @@ RENDERERS.after.settings = () => {
   };
 
   $("setDashDomain") && $("setDashDomain").addEventListener("input", (e) => { e.target.dataset.dirty = "1"; });
-  $("saveDash") && $("saveDash").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
+  $("saveDash") && $("saveDash").addEventListener("click", async () => {
+    try { await saveAll(); } catch (err) { return; }
+    const st = $("dashStatus");
+    if (st) st.textContent = "Applying — cert re-issue if needed, then restart…";
+    try {
+      await post("/api/settings/dashboard-host", {});
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        let r;
+        try { r = await api("/api/settings/dashboard-host"); } catch (e) { continue; }
+        if (r && r.running) continue;
+        if (r && r.ok) { toast("Dashboard hostname applied"); if (st) st.textContent = "Applied."; break; }
+        if (r && r.output) { toast("Certificate/restart failed — see Domains certificate output", "err"); if (st) st.textContent = (r.output || "").slice(0, 200); break; }
+      }
+    } catch (e) { toast(e.message, "err"); if (st) st.textContent = e.message; }
+  });
   $("saveProfile") && $("saveProfile").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("saveAlerts") && $("saveAlerts").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("testAlert") && $("testAlert").addEventListener("click", async () => {
