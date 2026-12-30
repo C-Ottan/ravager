@@ -99,3 +99,34 @@ func TestRewriteRuleRequiresSearch(t *testing.T) {
 		t.Fatal("expected error for missing search")
 	}
 }
+
+// The injected origin map is emitted in a per-domain order, so two campaigns of
+// the same phishlet do not share byte-identical injection HTML.
+func TestInjectionShuffledPerDomain(t *testing.T) {
+	mk := func(domain string) string {
+		cm := NewConfigManager()
+		if err := cm.loadFromBytes([]byte(`{"name":"t","phish_domain":"` + domain + `",` + baseHosts + `,
+			"proxy_hosts":[{"phish_sub":"login","orig_sub":"login","domain":"microsoftonline.com","is_landing":true},
+			               {"phish_sub":"outlook","orig_sub":"outlook","domain":"office365.com"},
+			               {"phish_sub":"www","orig_sub":"www","domain":"office.com"}]}`)); err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		cfg := cm.Get()
+		// loadFromBytes replaces phish_domain via the phishlet JSON; rebuild map manually.
+		_ = cfg
+		e, err := NewEngine(cm, NewDataStore("", nil), NewLureStore(""))
+		if err != nil {
+			t.Fatalf("engine: %v", err)
+		}
+		return e.injection
+	}
+	a := mk("one.example")
+	b := mk("two.example")
+	if a == "" || b == "" {
+		t.Fatal("empty injection")
+	}
+	// the mapping set is the same; the order should differ between domains
+	if a == b {
+		t.Fatalf("injection identical across domains: %s", a[:120])
+	}
+}

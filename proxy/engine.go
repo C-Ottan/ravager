@@ -1215,12 +1215,59 @@ func (e *Engine) buildInjection() string {
 	if len(e.reverseHost) == 0 {
 		return ""
 	}
-	m := make(map[string]string, len(e.reverseHost))
-	for orig, phish := range e.reverseHost {
-		m[orig] = phish
+	// Emit the origin->phish map in a per-domain shuffled key order so the
+	// injected script is not byte-identical across the domains of the same
+	// phishlet (a scanner that saw one domain would otherwise match the next
+	// by the identical JSON map). The mapping itself is unchanged; the order
+	// is seeded from the campaign domain, so one domain stays stable.
+	keys := make([]string, 0, len(e.reverseHost))
+	for orig := range e.reverseHost {
+		keys = append(keys, orig)
 	}
-	mj, _ := json.Marshal(m)
-	return `<script>(function(){var M=` + string(mj) + `;function rw(u){u=String(u);for(var k in M){if(u.indexOf(k)!==-1){u=u.split(k).join(M[k]);}}return u;}function fix(el){var a=el.tagName==='LINK'?'href':'src';var v=el.getAttribute&&el.getAttribute(a);if(v){var n=rw(v);if(n!==v)el.setAttribute(a,n);}}function walk(r){var els=(r||document).querySelectorAll('script[src],link[href],img[src],iframe[src],source[src]');for(var i=0;i<els.length;i++)fix(els[i]);}var _o=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=rw(u);return _o.apply(this,arguments);};var _f=window.fetch;window.fetch=function(i,init){if(typeof i==="string")i=rw(i);else if(i&&i.url)i=new Request(rw(i.url),i);return _f.call(this,i,init);};var _w=window.open;window.open=function(u,n,f){return _w.call(this,rw(u),n,f);};function onForms(){var fs=document.forms;for(var i=0;i<fs.length;i++)fs[i].action=rw(fs[i].action);}document.addEventListener("DOMContentLoaded",function(){walk();onForms();});try{var mo=new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var n=ms[i].addedNodes;for(var j=0;j<n.length;j++){var el=n[j];if(el.nodeType===1){if(el.tagName==='SCRIPT'||el.tagName==='LINK'||el.tagName==='IMG'||el.tagName==='IFRAME')fix(el);walk(el);}}}});mo.observe(document.documentElement,{childList:true,subtree:true});}catch(_){}})();</script>` + botguardScript()
+	sort.Strings(keys)
+	idx := make([]int, len(keys))
+	for i := range idx {
+		idx[i] = i
+	}
+	shuffleInts(idx, e.domain)
+	var b strings.Builder
+	b.WriteString("{")
+	for n, i := range idx {
+		if n > 0 {
+			b.WriteString(",")
+		}
+		kb, _ := json.Marshal(keys[i])
+		vb, _ := json.Marshal(e.reverseHost[keys[i]])
+		b.WriteString(string(kb))
+		b.WriteString(":")
+		b.WriteString(string(vb))
+	}
+	b.WriteString("}")
+	mj := b.String()
+	return `<script>(function(){var M=` + mj + `;function rw(u){u=String(u);for(var k in M){if(u.indexOf(k)!==-1){u=u.split(k).join(M[k]);}}return u;}function fix(el){var a=el.tagName==='LINK'?'href':'src';var v=el.getAttribute&&el.getAttribute(a);if(v){var n=rw(v);if(n!==v)el.setAttribute(a,n);}}function walk(r){var els=(r||document).querySelectorAll('script[src],link[href],img[src],iframe[src],source[src]');for(var i=0;i<els.length;i++)fix(els[i]);}var _o=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=rw(u);return _o.apply(this,arguments);};var _f=window.fetch;window.fetch=function(i,init){if(typeof i==="string")i=rw(i);else if(i&&i.url)i=new Request(rw(i.url),i);return _f.call(this,i,init);};var _w=window.open;window.open=function(u,n,f){return _w.call(this,rw(u),n,f);};function onForms(){var fs=document.forms;for(var i=0;i<fs.length;i++)fs[i].action=rw(fs[i].action);}document.addEventListener("DOMContentLoaded",function(){walk();onForms();});try{var mo=new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var n=ms[i].addedNodes;for(var j=0;j<n.length;j++){var el=n[j];if(el.nodeType===1){if(el.tagName==='SCRIPT'||el.tagName==='LINK'||el.tagName==='IMG'||el.tagName==='IFRAME')fix(el);walk(el);}}}});mo.observe(document.documentElement,{childList:true,subtree:true});}catch(_){}})();</script>` + botguardScript()
+}
+
+// shuffleInts deterministically shuffles a slice from a seed string (FNV-1a +
+// xorshift), so each campaign domain gets its own stable order.
+func shuffleInts(a []int, seed string) {
+	if len(a) < 2 {
+		return
+	}
+	var h uint32 = 2166136261
+	for i := 0; i < len(seed); i++ {
+		h ^= uint32(seed[i])
+		h *= 16777619
+	}
+	if h == 0 {
+		h = 1
+	}
+	for i := len(a) - 1; i > 0; i-- {
+		h ^= h << 13
+		h ^= h >> 17
+		h ^= h << 5
+		j := int(h % uint32(i+1))
+		a[i], a[j] = a[j], a[i]
+	}
 }
 
 // stripPort drops a trailing :port, handling bare IPv6 literals.
