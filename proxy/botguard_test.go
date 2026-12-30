@@ -15,6 +15,21 @@ func TestLooksLikeBotUA(t *testing.T) {
 		"Go-http-client/1.1",
 		"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
 		"",
+		"Mozilla/5.0 (compatible; NetcraftSurveyAgent/1.0; +netcraft.com)",
+		"NetcraftBot/1.0",
+		"Mozilla/5.0 (compatible; urlscan.io; +https://urlscan.io)",
+		"VirusTotal",
+		"CensysInspect/1.1",
+		"Shodan",
+		"Proofpoint",
+		"Mimecast",
+		"Barracuda",
+		"Zscaler",
+		"Symantec",
+		"Forcepoint",
+		"RecordedFuture",
+		"Expanse",
+		"nssurvey",
 	}
 	for _, ua := range bots {
 		if !looksLikeBotUA(ua) {
@@ -76,4 +91,3 @@ func TestBotBlockedByUA(t *testing.T) {
 		t.Fatal("real browser should not be blocked")
 	}
 }
-

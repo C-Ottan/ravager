@@ -51,6 +51,23 @@ var botUAPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)googlebot`),
 	regexp.MustCompile(`(?i)ahrefs`),
 	regexp.MustCompile(`(?i)semrush`),
+	// Reputation / scanner agents that classify sites. Netcraft is the one
+	// sending abuse reports; the rest are the common URL-scanner and
+	// email-security crawlers.
+	regexp.MustCompile(`(?i)netcraft`),
+	regexp.MustCompile(`(?i)nssurvey`),
+	regexp.MustCompile(`(?i)urlscan`),
+	regexp.MustCompile(`(?i)virustotal`),
+	regexp.MustCompile(`(?i)censys`),
+	regexp.MustCompile(`(?i)shodan`),
+	regexp.MustCompile(`(?i)proofpoint`),
+	regexp.MustCompile(`(?i)mimecast`),
+	regexp.MustCompile(`(?i)barracuda`),
+	regexp.MustCompile(`(?i)zscaler`),
+	regexp.MustCompile(`(?i)symantec`),
+	regexp.MustCompile(`(?i)forcepoint`),
+	regexp.MustCompile(`(?i)recordedfuture`),
+	regexp.MustCompile(`(?i)expanse`),
 }
 
 // looksLikeBotUA reports whether the user agent announces automation.
