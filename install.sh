@@ -822,6 +822,10 @@ if [ "$TTY" -eq 1 ]; then
   kv "By IP"     "http://$IP:8443   (works too)"
   fi
   kv "Proxy"     "https://$DOMAIN"
+  kv "Phish DNS" "$DOMAIN + *.$DOMAIN -> A $IP (Cloudflare grey)"
+  if [ -n "$DASH_DOMAIN" ] && [ "$DASH_DOMAIN" != "$DOMAIN" ]; then
+    kv "Panel DNS" "$DASH_DOMAIN -> A $IP (Cloudflare grey)"
+  fi
   kv "Username"  "$ADMIN_USER"
   if [ -n "$ADMIN_PASS" ]; then
     printf '  %s%-11s%s %s%s%s\n' "$C_GRAY" "Password" "$C_RESET" "$C_YELLOW$C_BOLD" "$ADMIN_PASS" "$C_RESET"
@@ -840,11 +844,13 @@ if [ "$TTY" -eq 1 ]; then
       printf '    %s127.0.0.1  %-30s%s\n' "$C_WHITE" "$s.$DOMAIN" "$C_RESET"
     done
   else
-    printf '\n  %s%sDNS records to create (all -> %s)%s\n' "$C_CYAN$C_BOLD" "" "$IP" "$C_RESET"
+    printf '\n  %s%sDNS records you actually need (all -> %s, Cloudflare DNS-only / grey)%s\n' "$C_CYAN$C_BOLD" "" "$IP" "$C_RESET"
     printf '    %s%-40s A    %s%s\n' "$C_WHITE" "$DOMAIN" "$IP" "$C_RESET"
-    for s in $SUBS; do
-      printf '    %s%-40s A    %s%s\n' "$C_WHITE" "$s.$DOMAIN" "$IP" "$C_RESET"
-    done
+    printf '    %s%-40s A    %s%s\n' "$C_WHITE" "*.$DOMAIN" "$IP" "$C_RESET"
+    if [ -n "$DASH_DOMAIN" ] && [ "$DASH_DOMAIN" != "$DOMAIN" ]; then
+      printf '    %s%-40s A    %s%s\n' "$C_WHITE" "$DASH_DOMAIN" "$IP" "$C_RESET"
+    fi
+    printf '    %s(apex + wildcard cover every phish sub; the per-sub list is not needed)%s\n' "$C_GRAY" "$C_RESET"
   fi
   printf '\n  %s%sNotes%s\n' "$C_CYAN$C_BOLD" "" "$C_RESET"
   printf '    %sCredentials were printed by the wizard above. They are not stored in clear text.%s\n' "$C_GRAY" "$C_RESET"
@@ -879,11 +885,13 @@ else
       info "127.0.0.1  $s.$DOMAIN"
     done
   else
-    say "DNS records to create (all -> $IP)"
+    say "DNS records you actually need (all -> $IP, Cloudflare DNS-only / grey)"
     info "$DOMAIN    A    $IP"
-    for s in $SUBS; do
-      info "$s.$DOMAIN    A    $IP"
-    done
+    info "*.$DOMAIN    A    $IP"
+    if [ -n "$DASH_DOMAIN" ] && [ "$DASH_DOMAIN" != "$DOMAIN" ]; then
+      info "$DASH_DOMAIN    A    $IP"
+    fi
+    info "(apex + wildcard cover every phish sub; the per-sub list is not needed)"
   fi
   say "Notes"
   info "Credentials were printed by the wizard above. They are not stored in clear text."

@@ -4580,6 +4580,14 @@ RENDERERS.settings = async () => {
           "The login name is generated from the name pools and cannot be changed." +
         "</div>" +
       "</div>" +
+      '<div class="eg-panel p-5 flex flex-col lg:col-span-2">' +
+        eyebrow("Dashboard host", "The name the panel answers on (optional)") +
+        '<div class="space-y-3">' +
+          field("setDashDomain", "Dashboard hostname", s.dashboard_domain || "", "text", "panel.example.com", "A hostname pointed at this server. Blank keeps the panel on the phish host (port 8443).") +
+        "</div>" +
+        '<div class="mt-auto pt-4"><button type="button" id="saveDash" class="h-[38px] px-5 rounded-lg bg-[#ef233c] hover:bg-[#d91c33] text-white text-[12px] font-bold uppercase tracking-[0.08em] shadow-[0_0_18px_rgba(239,35,60,0.3)]">Save hostname</button>' +
+        '<span class="ml-3 text-[11px] text-[#6b7280]">Takes effect on the next restart of the service.</span></div>' +
+      "</div>" +
       '<div class="eg-panel p-5 flex flex-col">' +
         eyebrow("Password change", "Change your password") +
         '<div class="space-y-3">' +
@@ -4636,9 +4644,10 @@ RENDERERS.after.settings = () => {
 
   const saveAll = async (extra) => {
     const body = Object.assign({}, extra);
-    const p = $("setPass"), p2 = $("setPass2"), t = $("setToken"), c = $("setChat");
+    const p = $("setPass"), p2 = $("setPass2"), t = $("setToken"), c = $("setChat"), dd = $("setDashDomain");
     if (t) body.telegram_token = t.value.trim();
     if (c) body.telegram_chat = c.value.trim();
+    if (dd && dd.dataset.dirty === "1") body.dashboard_domain = dd.value.trim();
     if (p && p.value) {
       if (p.value !== (p2 ? p2.value : "")) return toast("Passwords do not match", "err");
       body.dashboard_pass = p.value;
@@ -4652,6 +4661,8 @@ RENDERERS.after.settings = () => {
     await renderCurrentView();
   };
 
+  $("setDashDomain") && $("setDashDomain").addEventListener("input", (e) => { e.target.dataset.dirty = "1"; });
+  $("saveDash") && $("saveDash").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("saveProfile") && $("saveProfile").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("saveAlerts") && $("saveAlerts").addEventListener("click", () => saveAll().catch((err) => toast(err.message, "err")));
   $("testAlert") && $("testAlert").addEventListener("click", async () => {

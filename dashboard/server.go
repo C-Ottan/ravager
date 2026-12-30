@@ -690,23 +690,25 @@ func (s *Server) handleLurePause(w http.ResponseWriter, r *http.Request) {
 // settingsView is settings.json with the secrets stripped. The UI edits names
 // and toggles; it never sees the bcrypt hash or the session signing key.
 type settingsView struct {
-	TelegramToken string `json:"telegram_token"`
-	TelegramChat  string `json:"telegram_chat"`
-	AdminUser     string `json:"admin_user"`
-	TwoFactor     bool   `json:"two_factor"`
-	SetupComplete bool   `json:"setup_complete"`
+	TelegramToken   string `json:"telegram_token"`
+	TelegramChat    string `json:"telegram_chat"`
+	AdminUser       string `json:"admin_user"`
+	TwoFactor       bool   `json:"two_factor"`
+	SetupComplete   bool   `json:"setup_complete"`
+	DashboardDomain string `json:"dashboard_domain"`
 	// PasswordSet says a password exists without saying what it is.
 	PasswordSet bool `json:"password_set"`
 }
 
 func (s *Server) view() settingsView {
 	return settingsView{
-		TelegramToken: s.settings.TelegramToken,
-		TelegramChat:  s.settings.TelegramChat,
-		AdminUser:     s.settings.AdminUser,
-		TwoFactor:     s.settings.TwoFactor,
-		SetupComplete: s.settings.SetupComplete,
-		PasswordSet:   s.settings.AdminPassHash != "" || s.settings.DashboardPass != "",
+		TelegramToken:   s.settings.TelegramToken,
+		TelegramChat:    s.settings.TelegramChat,
+		AdminUser:       s.settings.AdminUser,
+		TwoFactor:       s.settings.TwoFactor,
+		SetupComplete:   s.settings.SetupComplete,
+		DashboardDomain: s.settings.DashboardDomain,
+		PasswordSet:     s.settings.AdminPassHash != "" || s.settings.DashboardPass != "",
 	}
 }
 
@@ -719,11 +721,12 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 // section at a time, so anything it does not send keeps its current value.
 func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		TelegramToken *string `json:"telegram_token"`
-		TelegramChat  *string `json:"telegram_chat"`
-		DashboardPass *string `json:"dashboard_pass"`
-		AdminPass     *string `json:"admin_pass"`
-		TwoFactor     *bool   `json:"two_factor"`
+		TelegramToken   *string `json:"telegram_token"`
+		TelegramChat    *string `json:"telegram_chat"`
+		DashboardPass   *string `json:"dashboard_pass"`
+		AdminPass       *string `json:"admin_pass"`
+		TwoFactor       *bool   `json:"two_factor"`
+		DashboardDomain *string `json:"dashboard_domain"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
@@ -739,6 +742,14 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	// from the name pools and nothing, not even the operator, can change it.
 	if req.TwoFactor != nil {
 		s.settings.TwoFactor = *req.TwoFactor
+	}
+	if req.DashboardDomain != nil {
+		d := strings.ToLower(strings.TrimSpace(*req.DashboardDomain))
+		d = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(d, "https://"), "http://"), "/")
+		if i := strings.IndexByte(d, '/'); i >= 0 {
+			d = d[:i]
+		}
+		s.settings.DashboardDomain = d
 	}
 	if err := s.persistSettings(); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
