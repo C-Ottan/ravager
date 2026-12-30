@@ -412,7 +412,12 @@ func (s *botStore) judgeLocked(r *botRecord) {
 		return
 	}
 	switch {
-	case r.ISP != "" && isHostingISP(r.ISP):
+	// A hosting ISP is a strong bot signal, but a first-hit block means a
+	// scanner that loads the site once (Netcraft, a URL checker) only ever
+	// sees the decoy. Wait until the fingerprint has actually been seen a
+	// few times: a one-shot scanner gets a coherent first look, a loop is
+	// still blocked on its second or third hit.
+	case r.ISP != "" && isHostingISP(r.ISP) && r.Hits >= 2:
 		r.markBlocked(true, "hosting")
 	case r.Hits >= autoHitLimit:
 		r.markBlocked(true, "high-hit")

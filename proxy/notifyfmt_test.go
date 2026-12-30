@@ -47,13 +47,19 @@ func TestBotStoreDatacenterBlock(t *testing.T) {
 	}
 }
 
-func TestBotStoreHostingBlocksOnFirstHit(t *testing.T) {
+func TestBotStoreHostingBlocksAfterSecondHit(t *testing.T) {
 	s := &botStore{records: map[string]*botRecord{}}
 	s.observe("h", "5.6.7.8", "Mozilla/5.0 Chrome/120", "", false)
 	s.recordGeo("h", "DigitalOcean, LLC", "US")
 	r := s.records["h"]
+	// A scanner that loads the site once should get a coherent first look, not
+	// the decoy; the hosting-ISP block lands on the second sighting.
+	if r.Blocked {
+		t.Fatalf("hosting ISP blocked on first hit: %+v", r)
+	}
+	s.observe("h", "5.6.7.8", "Mozilla/5.0 Chrome/120", "", false)
 	if !r.Blocked || !r.Auto || r.Reason != "hosting" {
-		t.Fatalf("expected first-hit hosting block, got %+v", r)
+		t.Fatalf("expected hosting block on second hit, got %+v", r)
 	}
 	if !isHostingISP("DigitalOcean, LLC") || isHostingISP("Cloudflare, Inc.") || isHostingISP("Comcast Cable") {
 		t.Fatal("hosting ISP classification wrong")
