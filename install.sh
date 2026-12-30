@@ -556,6 +556,9 @@ PY
   # Refresh the certificate helper and its sudoers rule too, so a box updated
   # from an older build gets the dashboard "Fix cert" button working.
   install_cert_helper
+  # The wizard writes Cloudflare tokens into /root/.secrets; the installer runs
+  # as root so the files must stay root-only (the helper reads them as root).
+  chmod 700 /root/.secrets 2>/dev/null || true
   # Make sure the helpers can write /run/sudo under ProtectSystem=strict.
   if grep -q '^ReadWritePaths=' "/etc/systemd/system/$SERVICE.service" 2>/dev/null && ! grep -q '/run/sudo' "/etc/systemd/system/$SERVICE.service"; then
     sed -i 's|^ReadWritePaths=\(.*\)|ReadWritePaths=\1 /run/sudo|' "/etc/systemd/system/$SERVICE.service"
@@ -641,13 +644,13 @@ if have apt-get; then
   spin "installing packages" apt-get install -y -qq \
     ca-certificates curl openssl tar gzip git \
     psmisc iproute2 lsof \
-    certbot ufw
+    certbot python3-certbot-dns-cloudflare ufw
 elif have dnf || have yum; then
   PM=$(have dnf && echo dnf || echo yum)
   spin "installing packages" $PM install -y -q \
     ca-certificates curl openssl tar gzip git \
     psmisc iproute lsof \
-    certbot firewalld
+    certbot python3-certbot-dns-cloudflare firewalld
   systemctl enable --now firewalld >/dev/null 2>&1 || true
 else
   die "unsupported distribution: neither apt-get nor dnf found"

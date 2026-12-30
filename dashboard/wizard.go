@@ -8,6 +8,8 @@ import (
 	"io"
 	"log"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -125,6 +127,19 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 	}
 	defDomain = domain
 
+	// ── 1a. Cloudflare API token for the phishing zone ──
+	// The token is written to /root/.secrets/cf-<domain>.ini so the certificate
+	// helper can issue the wildcard via DNS-01 (a wildcard cannot be validated
+	// by HTTP-01). Blank = no DNS-01: the installer falls back to --standalone.
+	cfPhish := strings.TrimSpace(ask("Cloudflare API token for "+domain+" (Zone:DNS:Edit; Enter to skip):", ""))
+	if cfPhish != "" {
+		if err := writeCloudflareToken(domain, cfPhish); err != nil {
+			t.printf("\n  %s %v\n", t.paint(ansiYellow, "Could not write the token file:"), err)
+		} else {
+			t.printf("\n  %s\n", t.paint(ansiGreen, "Token saved for "+domain+" (DNS-01 wildcard enabled)."))
+		}
+	}
+
 	// ── 1b. dashboard domain ──
 	// The phish domain is what victims see. The panel can live on a different
 	// name that is already pointed at this box; blank keeps them the same.
@@ -148,6 +163,18 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 		t.printf("\n  %s\n", t.paint(ansiYellow, "That is not a domain. Use something like panel.example.com"))
 	}
 	s.settings.DashboardDomain = dashDomain
+	// ── 1c. Cloudflare API token for the dashboard zone (if it is a different
+	// zone from the phishing domain) ──
+	if mode != "local" && dashDomain != "" && !strings.EqualFold(dashDomain, domain) && !sameZone(dashDomain, domain) {
+		cfDash := strings.TrimSpace(ask("Cloudflare API token for "+dashDomain+" (Zone:DNS:Edit; Enter to skip):", ""))
+		if cfDash != "" {
+			if err := writeCloudflareToken(dashDomain, cfDash); err != nil {
+				t.printf("\n  %s %v\n", t.paint(ansiYellow, "Could not write the token file:"), err)
+			} else {
+				t.printf("\n  %s\n", t.paint(ansiGreen, "Token saved for "+dashDomain+" (DNS-01 wildcard enabled)."))
+			}
+		}
+	}
 	// An installer may pass a template URL before the domain is known.
 	if strings.Contains(dashURL, "<domain>") {
 		dashURL = strings.ReplaceAll(dashURL, "<domain>", dashDomain)
@@ -407,7 +434,7 @@ func (s *Server) RunSetup(in io.Reader, out io.Writer, phishletName, dashURL, pr
 			t.printf("    %s\n", t.paint(ansiWhite, "2. Certificate: the installer issues a Let's Encrypt cert via certbot."))
 			t.printf("    %s\n", t.paint(ansiWhite, "3. Restart:  Restart-Service RAVAGER"))
 		} else {
-			t.printf("    %s\n", t.paint(ansiWhite, "2. Issue a certificate:  certbot certonly --standalone -d "+domain+" -d \"*."+domain+"\""))
+			t.printf("    %s\n", t.paint(ansiWhite, "2. Certificate: the installer issues the Let's Encrypt wildcard (DNS-01) for "+domain))
 			t.printf("    %s\n", t.paint(ansiWhite, "3. Restart:  systemctl restart ravager"))
 		}
 	}
@@ -510,4 +537,39 @@ func orDash(v, fallback string) string {
 		return fallback
 	}
 	return "-"
+}
+
+// sameZone reports whether two hostnames share the same registrable domain
+// (last two labels), i.e. one Cloudflare zone/token covers both.
+func sameZone(a, b string) bool {
+	za, zb := zoneOf(a), zoneOf(b)
+	return za != "" && strings.EqualFold(za, zb)
+}
+
+func zoneOf(h string) string {
+	h = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(h, ".")))
+	parts := strings.Split(h, ".")
+	if len(parts) < 2 {
+		return h
+	}
+	return strings.Join(parts[len(parts)-2:], ".")
+}
+
+// writeCloudflareToken stores one Cloudflare DNS-01 token in
+// /root/.secrets/cf-<label>.ini (0600). The certificate helper reads every
+// cf-*.ini and probes the Cloudflare API to find which zone each token owns.
+func writeCloudflareToken(domain, token string) error {
+	dir := "/root/.secrets"
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	name := strings.ToLower(strings.TrimSpace(domain))
+	name = strings.NewReplacer(".", "-", "/", "-", " ", "").Replace(name)
+	path := filepath.Join(dir, "cf-"+name+".ini")
+	body := "dns_cloudflare_api_token = " + strings.TrimSpace(token) + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		return err
+	}
+	os.Chmod(path, 0o600)
+	return nil
 }
