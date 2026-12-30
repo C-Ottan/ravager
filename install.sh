@@ -264,8 +264,32 @@ if [ -z "${RAVAGER_CERT_DETACHED:-}" ]; then
   exit 1
 fi
 CERT_NAME="$1"; shift
+# A wildcard (*.domain) cannot be validated by --standalone (HTTP-01); keep it
+# in the request only when a DNS-01 capable certbot is configured, otherwise
+# leave it out so the apex/dashboard host certificate still issues.
+WILD=""
+for h in "$@"; do
+  case "$h" in
+    \*.*) WILD="$h" ;;
+  esac
+done
+have_dns01() {
+  command -v certbot >/dev/null 2>&1 && [ -f /root/.secrets/cloudflare.ini ] \
+    && certbot plugins 2>/dev/null | grep -q dns-cloudflare
+}
 HOSTS=""
-for h in "$@"; do HOSTS="$HOSTS -d $h"; done
+for h in "$@"; do
+  # A wildcard (*.domain) is only added when DNS-01 is available; otherwise it
+  # would make --standalone fail the whole request.
+  if [ -n "$WILD" ] && [ "$h" = "$WILD" ] && ! have_dns01; then
+    continue
+  fi
+  HOSTS="$HOSTS -d $h"
+done
+DNS01=""
+if [ -n "$WILD" ] && have_dns01; then
+  DNS01="--dns-cloudflare --dns-cloudflare-credentials /root/.secrets/cloudflare.ini"
+fi
   EMAIL=""
   if [ -f /opt/ravager/.cert-email ]; then EMAIL=$(cat /opt/ravager/.cert-email); fi
   if [ -z "$EMAIL" ]; then
@@ -277,12 +301,22 @@ for h in "$@"; do HOSTS="$HOSTS -d $h"; done
   echo "RUNNING" > "$RUN"
   systemctl stop ravager || true
   trap 'rm -f "$RUN"; chown ravager:ravager "$RES" 2>/dev/null || true; systemctl start ravager >/dev/null 2>&1 || true' EXIT
-if [ -n "$EMAIL" ]; then
-  certbot certonly --standalone --expand --cert-name "$CERT_NAME" \
-    --agree-tos --no-eff-email -m "$EMAIL" --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+if [ -n "$DNS01" ]; then
+  if [ -n "$EMAIL" ]; then
+    certbot certonly $DNS01 --expand --cert-name "$CERT_NAME" \
+      --agree-tos --no-eff-email -m "$EMAIL" --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+  else
+    certbot certonly $DNS01 --expand --cert-name "$CERT_NAME" \
+      --agree-tos --register-unsafely-without-email --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+  fi
 else
-  certbot certonly --standalone --expand --cert-name "$CERT_NAME" \
-    --agree-tos --register-unsafely-without-email --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+  if [ -n "$EMAIL" ]; then
+    certbot certonly --standalone --expand --cert-name "$CERT_NAME" \
+      --agree-tos --no-eff-email -m "$EMAIL" --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+  else
+    certbot certonly --standalone --expand --cert-name "$CERT_NAME" \
+      --agree-tos --register-unsafely-without-email --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+  fi
 fi
   if ! grep -q '^FAILED$' "$RES"; then
     LIVE="/etc/letsencrypt/live/$CERT_NAME"
@@ -724,11 +758,23 @@ else
       systemctl stop nginx >/dev/null 2>&1 || true
     fi
     stop_port 80
-    # shellcheck disable=SC2086
-    if certbot certonly --standalone --agree-tos --no-eff-email \
+    # A wildcard (*.domain) is DNS-01 only; if the cloudflare plugin is set up
+    # use it, otherwise --standalone (HTTP-01) and the failure message below
+    # tells the operator what to do.
+    if command -v certbot >/dev/null 2>&1 && [ -f /root/.secrets/cloudflare.ini ] && certbot plugins 2>/dev/null | grep -q dns-cloudflare; then
+      # shellcheck disable=SC2086
+      certbot certonly --dns-cloudflare --dns-cloudflare-credentials /root/.secrets/cloudflare.ini \
+        --agree-tos --no-eff-email --non-interactive -m "$EMAIL" $HOSTS -q
+      CERT_RC=$?
+    else
+      # shellcheck disable=SC2086
+      certbot certonly --standalone --agree-tos --no-eff-email \
         --pre-hook "systemctl stop nginx >/dev/null 2>&1 || true; systemctl stop $SERVICE >/dev/null 2>&1 || true" \
         --post-hook "systemctl start $SERVICE >/dev/null 2>&1 || true" \
-        -m "$EMAIL" --non-interactive $HOSTS -q; then
+        -m "$EMAIL" --non-interactive $HOSTS -q
+      CERT_RC=$?
+    fi
+    if [ "${CERT_RC:-1}" -eq 0 ]; then
       TLS_OK=1
       ok "issued $CERT"
       # /etc/letsencrypt/live is root-only (0700), so the service user cannot
@@ -740,8 +786,20 @@ else
       KEY="$PREFIX/certs/privkey.pem"
     else
       warn "certificate issuance failed"
-      warn "fix DNS for the names above, then run:"
-      warn "  certbot certonly --standalone $HOSTS"
+      case "$HOSTS" in
+        *"*."*)
+          warn "a wildcard name (*.$DOMAIN) needs a DNS-01 challenge; --standalone is HTTP-01."
+          warn "issue it with DNS-01, e.g. Cloudflare:"
+          warn "  certbot certonly --dns-cloudflare --dns-cloudflare-credentials /root/.secrets/cloudflare.ini $HOSTS"
+          warn "or add --manual --preferred-challenges dns and create the TXT record it prints."
+          warn "then: systemctl restart $SERVICE"
+          ;;
+        *)
+          warn "fix DNS for the names above, then run:"
+          warn "  certbot certonly --standalone $HOSTS"
+          warn "then: systemctl restart $SERVICE"
+          ;;
+      esac
       warn "until then the proxy runs HTTP-only and secure cookies will not capture"
     fi
   else
@@ -808,7 +866,10 @@ NoNewPrivileges=false
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=$PREFIX $LOG_DIR
+# /run/sudo/ts is where sudo keeps its timestamp: without it every sudo call
+# from the dashboard (cert helper, panel helper) fails with "a password is
+# required" and "Read-only file system".
+ReadWritePaths=$PREFIX $LOG_DIR /run/sudo
 LimitNOFILE=65535
 
 [Install]
