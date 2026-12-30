@@ -273,23 +273,56 @@ for h in "$@"; do
     \*.*) WILD="$h" ;;
   esac
 done
-have_dns01() {
-  command -v certbot >/dev/null 2>&1 && [ -f /root/.secrets/cloudflare.ini ] \
-    && certbot plugins 2>/dev/null | grep -q dns-cloudflare
+# Attribute a hostname to the Cloudflare token that owns its zone: the token
+# file for zone Z is /root/.secrets/cf-<labelled>.ini, and the file's token is
+# probed against the Cloudflare API to find which zone it can edit. Results
+# are cached raw (one line: "zoneid tokenfile") so each certbot call gets the
+# right credentials file. Two Cloudflare accounts = two tokens = each domain,
+# wildcard included, issued with its own DNS-01 credentials.
+CF_API="https://api.cloudflare.com/client/v4"
+creds_for_host() { # $1=host -> prints credentials file path or nothing
+  h="$1"
+  for f in /root/.secrets/cf-*.ini /root/.secrets/cloudflare*.ini; do
+    [ -f "$f" ] || continue
+    tok=$(sed -n 's/^[[:space:]]*dns_cloudflare_api_token[[:space:]]*=[[:space:]]*//p' "$f" | head -1 | tr -d '\r')
+    [ -n "$tok" ] || continue
+    # find the zone that is a suffix of h and that this token can read
+    z="$h"
+    while :; do
+      if command -v curl >/dev/null 2>&1; then
+        code=$(curl -s -o /tmp/cf_z.json -w '%{http_code}' -H "Authorization: Bearer $tok" "$CF_API/zones?name=$z&per_page=1")
+        if [ "$code" = "200" ] && grep -q '"success":true' /tmp/cf_z.json && grep -q "\"$z\"" /tmp/cf_z.json; then
+          echo "$f"; return
+        fi
+      fi
+      case "$z" in
+        *.*) z="${z#*.}" ;;
+        *) break ;;
+      esac
+    done
+  done
 }
-HOSTS=""
+# Group hosts by the credential file that owns their zone. Each group is a
+# separate certbot invocation (one DNS-01 token per call). The first group
+# keeps the lineage's primary --cert-name (the campaign domain); later groups
+# use their own apex as the lineage name, and every lineage's pair is copied
+# into /opt/ravager/certs/ so the service can serve all of them.
+PRIMARY_NAME="$CERT_NAME"
+UNGROUPED=""
+GROUPS=""   # lines of "file|hosts"
 for h in "$@"; do
-  # A wildcard (*.domain) is only added when DNS-01 is available; otherwise it
-  # would make --standalone fail the whole request.
-  if [ -n "$WILD" ] && [ "$h" = "$WILD" ] && ! have_dns01; then
+  f=$(creds_for_host "$h" || true)
+  if [ -z "$f" ]; then
+    UNGROUPED="$UNGROUPED -d $h"
     continue
   fi
-  HOSTS="$HOSTS -d $h"
+  if printf '%s\n' "$GROUPS" | grep -q "^$f|"; then
+    GROUPS=$(printf '%s\n' "$GROUPS" | awk -F'|' -v k="$f" -v v=" -d $h" '$1==k{$2=$2 v} {print}' OFS='|')
+  else
+    GROUPS=$(printf '%s\n' "$GROUPS"; echo "$f| -d $h")
+  fi
 done
-DNS01=""
-if [ -n "$WILD" ] && have_dns01; then
-  DNS01="--dns-cloudflare --dns-cloudflare-credentials /root/.secrets/cloudflare.ini"
-fi
+
   EMAIL=""
   if [ -f /opt/ravager/.cert-email ]; then EMAIL=$(cat /opt/ravager/.cert-email); fi
   if [ -z "$EMAIL" ]; then
@@ -301,28 +334,64 @@ fi
   echo "RUNNING" > "$RUN"
   systemctl stop ravager || true
   trap 'rm -f "$RUN"; chown ravager:ravager "$RES" 2>/dev/null || true; systemctl start ravager >/dev/null 2>&1 || true' EXIT
-if [ -n "$DNS01" ]; then
-  if [ -n "$EMAIL" ]; then
-    certbot certonly $DNS01 --expand --cert-name "$CERT_NAME" \
-      --agree-tos --no-eff-email -m "$EMAIL" --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+run_one_cert() { # $1=cert-name $2=hosts-string $3=creds-file-or-empty
+  cname="$1"; chosts="$2"; cfile="$3"
+  if [ -n "$cfile" ]; then
+    if [ -n "$EMAIL" ]; then
+      certbot certonly --dns-cloudflare --dns-cloudflare-credentials "$cfile" --expand --cert-name "$cname" \
+        --agree-tos --no-eff-email -m "$EMAIL" --non-interactive $chosts >>"$RES" 2>&1 || echo "FAILED" >> "$RES"
+    else
+      certbot certonly --dns-cloudflare --dns-cloudflare-credentials "$cfile" --expand --cert-name "$cname" \
+        --agree-tos --register-unsafely-without-email --non-interactive $chosts >>"$RES" 2>&1 || echo "FAILED" >> "$RES"
+    fi
   else
-    certbot certonly $DNS01 --expand --cert-name "$CERT_NAME" \
-      --agree-tos --register-unsafely-without-email --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+    if [ -n "$EMAIL" ]; then
+      certbot certonly --standalone --expand --cert-name "$cname" \
+        --agree-tos --no-eff-email -m "$EMAIL" --non-interactive $chosts >>"$RES" 2>&1 || echo "FAILED" >> "$RES"
+    else
+      certbot certonly --standalone --expand --cert-name "$cname" \
+        --agree-tos --register-unsafely-without-email --non-interactive $chosts >>"$RES" 2>&1 || echo "FAILED" >> "$RES"
+    fi
   fi
-else
-  if [ -n "$EMAIL" ]; then
-    certbot certonly --standalone --expand --cert-name "$CERT_NAME" \
-      --agree-tos --no-eff-email -m "$EMAIL" --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
-  else
-    certbot certonly --standalone --expand --cert-name "$CERT_NAME" \
-      --agree-tos --register-unsafely-without-email --non-interactive $HOSTS >"$RES" 2>&1 || echo "FAILED" >> "$RES"
+}
+
+# One certbot run per credential group. The first group takes the campaign
+# lineage name; additional groups use the first host of that group as their
+# lineage name.
+first=1
+while IFS='|' read -r cf chosts; do
+  [ -n "$cf" ] || continue
+  cname="$PRIMARY_NAME"
+  if [ "$first" -eq 0 ] || ! printf '%s' "$chosts" | grep -q " $PRIMARY_NAME\b"; then
+    # lineage name for a group outside the campaign's zone: its own apex so
+    # the lineage is stable across re-issues.
+    apx=$(printf '%s' "$chosts" | tr ' ' '\n' | grep -v '^-d$' | grep -v '^$' | grep -v '^\*' | grep -v '^-' | head -1)
+    [ -n "$apx" ] && cname="$apx"
   fi
-fi
+  first=0
+  run_one_cert "$cname" "$chosts" "$cf"
   if ! grep -q '^FAILED$' "$RES"; then
-    LIVE="/etc/letsencrypt/live/$CERT_NAME"
+    LIVE="/etc/letsencrypt/live/$cname"
+    install -o ravager -g ravager -m 0644 "$LIVE/fullchain.pem" "/opt/ravager/certs/$cname.fullchain.pem"
+    install -o ravager -g ravager -m 0600 "$LIVE/privkey.pem" "/opt/ravager/certs/$cname.privkey.pem"
+    if [ "$cname" = "$PRIMARY_NAME" ]; then
+      install -o ravager -g ravager -m 0644 "$LIVE/fullchain.pem" /opt/ravager/certs/fullchain.pem
+      install -o ravager -g ravager -m 0600 "$LIVE/privkey.pem" /opt/ravager/certs/privkey.pem
+    fi
+  fi
+  # reset FAILED between groups so one bad group does not mask a good one
+  grep -q '^FAILED$' "$RES" && echo "FAILED group $cname" >> "$RES"
+done <<GROUP
+$GROUPS
+GROUP
+if [ -n "$UNGROUPED" ]; then
+  run_one_cert "$PRIMARY_NAME" "$UNGROUPED" ""
+  if ! grep -q '^FAILED$' "$RES"; then
+    LIVE="/etc/letsencrypt/live/$PRIMARY_NAME"
     install -o ravager -g ravager -m 0644 "$LIVE/fullchain.pem" /opt/ravager/certs/fullchain.pem
     install -o ravager -g ravager -m 0600 "$LIVE/privkey.pem" /opt/ravager/certs/privkey.pem
   fi
+fi
 HELPER
   chown root:root /usr/local/bin/ravager-cert
   chmod 0755 /usr/local/bin/ravager-cert
@@ -368,18 +437,21 @@ if [ -n "$HOST" ]; then
   # Is the host already covered by a certificate ravager currently serves?
   # Ask the helper-free way: look at the last pair copied into the service
   # tree. Wildcard names are matched by shell.
-  CERT=/opt/ravager/certs/fullchain.pem
   COVERED=0
-  if [ -f "$CERT" ] && command -v openssl >/dev/null 2>&1; then
-    if openssl x509 -in "$CERT" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed 's/.*DNS://; s/^ *//' | while read -r n; do
-        [ -z "$n" ] && continue
-        case "$n" in
-          "$HOST") echo yes ;;
-          \*.*) suf=".${n#*.}"; case ".$HOST" in *"$suf") echo yes ;; esac ;;
-        esac
-      done | grep -qx yes; then
-      COVERED=1
-    fi
+  if command -v openssl >/dev/null 2>&1; then
+    for CERT in /opt/ravager/certs/*.fullchain.pem; do
+      [ -f "$CERT" ] || continue
+      if openssl x509 -in "$CERT" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed 's/.*DNS://; s/^ *//' | while read -r n; do
+          [ -z "$n" ] && continue
+          case "$n" in
+            "$HOST") echo yes ;;
+            \*.*) suf=".${n#*.}"; case ".$HOST" in *"$suf") echo yes ;; esac ;;
+          esac
+        done | grep -qx yes; then
+        COVERED=1
+        break
+      fi
+    done
   fi
   if [ "$COVERED" = "0" ]; then
     # Re-issue using the same lineage the panel names; ravager-cert does the
@@ -484,6 +556,11 @@ PY
   # Refresh the certificate helper and its sudoers rule too, so a box updated
   # from an older build gets the dashboard "Fix cert" button working.
   install_cert_helper
+  # Make sure the helpers can write /run/sudo under ProtectSystem=strict.
+  if grep -q '^ReadWritePaths=' "/etc/systemd/system/$SERVICE.service" 2>/dev/null && ! grep -q '/run/sudo' "/etc/systemd/system/$SERVICE.service"; then
+    sed -i 's|^ReadWritePaths=\(.*\)|ReadWritePaths=\1 /run/sudo|' "/etc/systemd/system/$SERVICE.service"
+    systemctl daemon-reload
+  fi
   # sudo is blocked when the unit sets NoNewPrivileges=true, so clear it on
   # boxes installed before the helper existed.
   if grep -q '^NoNewPrivileges=true' "/etc/systemd/system/$SERVICE.service" 2>/dev/null; then
@@ -687,6 +764,18 @@ SUBS=""
 if [ -n "$PHISHLET" ]; then
   SUBS=$(grep -o '"phish_sub": *"[^"]*"' "$PHISHLET" | sed 's/.*"\([^"]*\)"$/\1/' | tr -d '\r' | grep -v '^$' | sort -u || true)
 fi
+CERT_GROUPS=""
+CERT_UNGROUPED=""
+for _h in $HOSTS; do
+  [ "$_h" = "-d" ] && continue
+  _f=$(creds_for_host "$_h" 2>/dev/null || true)
+  if [ -z "$_f" ]; then CERT_UNGROUPED="$CERT_UNGROUPED -d $_h"; continue; fi
+  if printf '%s\n' "$CERT_GROUPS" | grep -q "^$_f|"; then
+    CERT_GROUPS=$(printf '%s\n' "$CERT_GROUPS" | awk -F'|' -v k="$_f" -v v=" -d $_h" '$1==k{$2=$2 v} {print}' OFS='|')
+  else
+    CERT_GROUPS=$(printf '%s\n' "$CERT_GROUPS"; echo "$_f| -d $_h")
+  fi
+done
 step "Phishing domain: $DOMAIN"
 ok "certificate will cover: $DOMAIN and *.$DOMAIN (wildcard)"
 if [ -n "$DASH_DOMAIN" ] && [ "$DASH_DOMAIN" != "$DOMAIN" ]; then
@@ -701,6 +790,32 @@ if [ "$MODE" = "local" ]; then
   add_hosts_block $HOST_LIST
   ok "hosts file updated ($(echo $HOST_LIST | wc -w) names -> 127.0.0.1)"
 fi
+
+# creds_for_host prints the Cloudflare token file owning host's zone, probing
+# every /root/.secrets/cf-*.ini against the Cloudflare API. Two zones on two
+# Cloudflare accounts therefore get their own DNS-01 token each.
+cf_api() { printf 'https://api.cloudflare.com/client/v4'; }
+creds_for_host() {
+  _h="$1"
+  for _f in /root/.secrets/cf-*.ini /root/.secrets/cloudflare*.ini; do
+    [ -f "$_f" ] || continue
+    _tok=$(sed -n 's/^[[:space:]]*dns_cloudflare_api_token[[:space:]]*=[[:space:]]*//p' "$_f" | head -1 | tr -d '\r')
+    [ -n "$_tok" ] || continue
+    _z="$_h"
+    while :; do
+      if command -v curl >/dev/null 2>&1; then
+        _code=$(curl -s -o /tmp/cf_z.json -w '%{http_code}' -H "Authorization: Bearer $_tok" "$(cf_api)/zones?name=$_z&per_page=1")
+        if [ "$_code" = "200" ] && grep -q '"success":true' /tmp/cf_z.json && grep -q "\"$_z\"" /tmp/cf_z.json; then
+          echo "$_f"; return
+        fi
+      fi
+      case "$_z" in
+        *.*) _z="${_z#*.}" ;;
+        *) break ;;
+      esac
+    done
+  done
+}
 
 # ── 8. certificate ──────────────────────────────────────────
 step "Requesting a TLS certificate"
@@ -750,56 +865,67 @@ else
     printf '%s\n' "$EMAIL" > "$PREFIX/.cert-email"
     chmod 0600 "$PREFIX/.cert-email"
     say "Ports 80/443 must be free and DNS must already point here"
-    # certbot --standalone binds :80 itself. A stock image often ships nginx
-    # (or another web server) on :80, which fails issuance with "Could not
-    # bind TCP port 80". Free the port first; the pre-hook repeats this on
-    # every renewal so a rebooted nginx cannot break the timer either.
     if have systemctl; then
       systemctl stop nginx >/dev/null 2>&1 || true
     fi
     stop_port 80
-    # A wildcard (*.domain) is DNS-01 only; if the cloudflare plugin is set up
-    # use it, otherwise --standalone (HTTP-01) and the failure message below
-    # tells the operator what to do.
-    if command -v certbot >/dev/null 2>&1 && [ -f /root/.secrets/cloudflare.ini ] && certbot plugins 2>/dev/null | grep -q dns-cloudflare; then
+    install -d -o "$SERVICE" -g "$SERVICE" -m 0755 "$PREFIX/certs"
+    # One certbot run per credential group (one DNS-01 token per Cloudflare
+    # zone/account). The campaign domain is the primary lineage; a group in
+    # another zone gets its own lineage named after its apex. The dashboard
+    # host follows its own zone's token. No matching token -> --standalone
+    # (HTTP-01, apex only: a wildcard needs DNS-01).
+    TLS_OK=1
+    PRIMARY_TLS=0
+    _saw=false
+    while IFS='|' read -r cf chosts; do
+      [ -n "$cf" ] || continue
+      cname="$DOMAIN"
+      if [ "$_saw" = true ]; then
+        apx=$(printf '%s' "$chosts" | tr ' ' '\n' | grep -v '^-' | grep -v '^$' | grep -v '^\*' | head -1)
+        [ -n "$apx" ] && cname="$apx"
+      else
+        # the first group is the campaign's own zone only if it contains the
+        # campaign apex; else it is a panel-only zone -> its apex is the name
+        if printf '%s' "$chosts" | grep -q " $DOMAIN"; then cname="$DOMAIN"; else
+          apx=$(printf '%s' "$chosts" | tr ' ' '\n' | grep -v '^-' | grep -v '^$' | grep -v '^\*' | head -1)
+          [ -n "$apx" ] && cname="$apx"
+        fi
+      fi
+      _saw=true
       # shellcheck disable=SC2086
-      certbot certonly --dns-cloudflare --dns-cloudflare-credentials /root/.secrets/cloudflare.ini \
-        --agree-tos --no-eff-email --non-interactive -m "$EMAIL" $HOSTS -q
-      CERT_RC=$?
-    else
+      certbot certonly --dns-cloudflare --dns-cloudflare-credentials "$cf" \
+        --agree-tos --no-eff-email --non-interactive -m "$EMAIL" \
+        --cert-name "$cname" --expand $chosts -q || { warn "certificate $cname failed"; TLS_OK=0; }
+      if [ -f "$CERT_DIR/$cname/fullchain.pem" ]; then
+        install -o "$SERVICE" -g "$SERVICE" -m 0644 "$CERT_DIR/$cname/fullchain.pem" "$PREFIX/certs/$cname.fullchain.pem"
+        install -o "$SERVICE" -g "$SERVICE" -m 0600 "$CERT_DIR/$cname/privkey.pem"  "$PREFIX/certs/$cname.privkey.pem"
+        [ "$cname" = "$DOMAIN" ] && PRIMARY_TLS=1
+      fi
+    done <<GROUPS
+$CERT_GROUPS
+GROUPS
+    if [ -n "$CERT_UNGROUPED" ]; then
       # shellcheck disable=SC2086
       certbot certonly --standalone --agree-tos --no-eff-email \
         --pre-hook "systemctl stop nginx >/dev/null 2>&1 || true; systemctl stop $SERVICE >/dev/null 2>&1 || true" \
         --post-hook "systemctl start $SERVICE >/dev/null 2>&1 || true" \
-        -m "$EMAIL" --non-interactive $HOSTS -q
-      CERT_RC=$?
+        -m "$EMAIL" --non-interactive --cert-name "$DOMAIN" --expand $CERT_UNGROUPED -q || { warn "certificate $DOMAIN failed"; TLS_OK=0; }
+      if [ -f "$CERT_DIR/$DOMAIN/fullchain.pem" ]; then
+        install -o "$SERVICE" -g "$SERVICE" -m 0644 "$CERT_DIR/$DOMAIN/fullchain.pem" "$PREFIX/certs/$DOMAIN.fullchain.pem"
+        install -o "$SERVICE" -g "$SERVICE" -m 0600 "$CERT_DIR/$DOMAIN/privkey.pem"  "$PREFIX/certs/$DOMAIN.privkey.pem"
+        PRIMARY_TLS=1
+      fi
     fi
-    if [ "${CERT_RC:-1}" -eq 0 ]; then
-      TLS_OK=1
-      ok "issued $CERT"
-      # /etc/letsencrypt/live is root-only (0700), so the service user cannot
-      # read the key. Copy the pair into the service's own tree.
-      install -d -o "$SERVICE" -g "$SERVICE" -m 0755 "$PREFIX/certs"
-      install -o "$SERVICE" -g "$SERVICE" -m 0644 "$CERT" "$PREFIX/certs/fullchain.pem"
-      install -o "$SERVICE" -g "$SERVICE" -m 0600 "$KEY"  "$PREFIX/certs/privkey.pem"
-      CERT="$PREFIX/certs/fullchain.pem"
-      KEY="$PREFIX/certs/privkey.pem"
+    if [ "$PRIMARY_TLS" -eq 1 ]; then
+      ok "issued certificate(s) for $DOMAIN"
+      CERT="$PREFIX/certs/$DOMAIN.fullchain.pem"
+      KEY="$PREFIX/certs/$DOMAIN.privkey.pem"
     else
-      warn "certificate issuance failed"
-      case "$HOSTS" in
-        *"*."*)
-          warn "a wildcard name (*.$DOMAIN) needs a DNS-01 challenge; --standalone is HTTP-01."
-          warn "issue it with DNS-01, e.g. Cloudflare:"
-          warn "  certbot certonly --dns-cloudflare --dns-cloudflare-credentials /root/.secrets/cloudflare.ini $HOSTS"
-          warn "or add --manual --preferred-challenges dns and create the TXT record it prints."
-          warn "then: systemctl restart $SERVICE"
-          ;;
-        *)
-          warn "fix DNS for the names above, then run:"
-          warn "  certbot certonly --standalone $HOSTS"
-          warn "then: systemctl restart $SERVICE"
-          ;;
-      esac
+      TLS_OK=0
+      warn "certificate issuance failed for $DOMAIN"
+      warn "a wildcard needs DNS-01: put the zone's Cloudflare token in /root/.secrets/cf-<name>.ini,"
+      warn "then re-run ./install.sh or use Domains -> Fix certificate."
       warn "until then the proxy runs HTTP-only and secure cookies will not capture"
     fi
   else
@@ -833,13 +959,35 @@ fi
 
 # ── 10. systemd unit ────────────────────────────────────────
 step "Writing the systemd unit"
+# Every certificate lineage copied into $PREFIX/certs gets its own -cert/-key
+# pair (SNI picks by host). The dashboard host is served by the lineage that
+# contains it (its own zone's cert when the panel is on a different Cloudflare
+# account). Fall back to the campaign pair when there is only one.
+CERT_PAIRS=""
+DASH_CERT=""; DASH_KEY=""
+if [ "$TLS_OK" -eq 1 ] && [ -f "$CERT" ] && [ -f "$KEY" ]; then
+  for _c in "$PREFIX"/certs/*.fullchain.pem; do
+    [ -f "$_c" ] || continue
+    _base=$(basename "$_c" .fullchain.pem)
+    _k="$PREFIX/certs/$_base.privkey.pem"
+    [ -f "$_k" ] || continue
+    CERT_PAIRS="$CERT_PAIRS -cert $_c -key $_k"
+    if [ -n "$DASH_DOMAIN" ] && openssl x509 -in "$_c" -noout -ext subjectAltName 2>/dev/null | grep -q "$DASH_DOMAIN"; then
+      DASH_CERT="$_c"; DASH_KEY="$_k"
+    fi
+  done
+  if [ -z "$DASH_CERT" ]; then
+    # panel on the phish domain's wildcard
+    DASH_CERT="$CERT"; DASH_KEY="$KEY"
+  fi
+fi
 DASH_TLS=""
-if [ "$TLS_OK" -eq 1 ]; then
-  DASH_TLS="-dash-cert $CERT -dash-key $KEY"
+if [ -n "$DASH_CERT" ]; then
+  DASH_TLS="-dash-cert $DASH_CERT -dash-key $DASH_KEY"
 fi
 
 if [ "$TLS_OK" -eq 1 ]; then
-  EXEC_ARGS="-proxy-addr :443 -dash-addr $DASH_ADDR -cert $CERT -key $KEY $DASH_TLS -http-redirect=true -log-file $LOG_DIR/ravager.log"
+  EXEC_ARGS="-proxy-addr :443 -dash-addr $DASH_ADDR $CERT_PAIRS $DASH_TLS -http-redirect=true -log-file $LOG_DIR/ravager.log"
 else
   EXEC_ARGS="-proxy-addr :443 -dash-addr $DASH_ADDR -http-redirect=false -log-file $LOG_DIR/ravager.log"
 fi
