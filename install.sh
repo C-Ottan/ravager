@@ -577,6 +577,36 @@ PY
 
   schedule_daily_report
 
+  # --update used to exit here without rewriting ExecStart, so a box whose
+  # first install failed the certificate (TLS_OK=0 -> no -cert flags) stayed
+  # HTTP-only even after the certs existed. Rebuild the TLS flags from what is
+  # on disk now: one pair per lineage in $PREFIX/certs, -dash-* for the one
+  # that covers the dashboard host, -http-redirect when there is at least one.
+  update_unit_tls() {
+    UNIT=/etc/systemd/system/$SERVICE.service
+    [ -f "$UNIT" ] || return 0
+    PAIRS=""
+    DASH=""
+    DASH_DOMAIN=$(sed -n 's/.*"dashboard_domain": *"\([^"]*\)".*/\1/p' "$PREFIX/settings.json" 2>/dev/null | head -1 || true)
+    for c in "$PREFIX"/certs/*.fullchain.pem; do
+      [ -f "$c" ] || continue
+      k="${c%.fullchain.pem}.privkey.pem"
+      [ -f "$k" ] || continue
+      PAIRS="$PAIRS -cert $c -key $k"
+      if [ -n "$DASH_DOMAIN" ] && openssl x509 -in "$c" -noout -ext subjectAltName 2>/dev/null | grep -q "$DASH_DOMAIN"; then
+        DASH="-dash-cert $c -dash-key $k"
+      fi
+    done
+    [ -n "$PAIRS" ] || return 0
+    NEWARGS="-proxy-addr :443 -dash-addr $DASH_ADDR $PAIRS $DASH -http-redirect=true -log-file $LOG_DIR/ravager.log"
+    if grep -q '^ExecStart=' "$UNIT"; then
+      sed -i "s|^ExecStart=.*|ExecStart=$BIN $NEWARGS|" "$UNIT"
+    fi
+    systemctl daemon-reload
+    ok "systemd unit updated with the TLS certificate(s)"
+  }
+  update_unit_tls
+
   step "Restarting the service"
   stop_port 443
   stop_port 8443
