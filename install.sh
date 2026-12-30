@@ -569,24 +569,21 @@ fi
 [ -n "$DOMAIN" ] || die "no campaign domain found in $PREFIX/data/campaigns.json"
 
 PHISHLET=$(ls "$PREFIX"/phishlets/*.json 2>/dev/null | head -1)
+# The certificate covers the apex and one wildcard for the whole phish domain:
+# a single SAN block instead of the ~19 phish_sub names. Every phish host is
+# <phish_sub>.<domain>, so *.domain covers them all; a new phishlet or sub
+# needs no re-issue.
+HOSTS="-d $DOMAIN -d *.$DOMAIN"
+if [ -n "$DASH_DOMAIN" ] && [ "$DASH_DOMAIN" != "$DOMAIN" ]; then
+  HOSTS="$HOSTS -d $DASH_DOMAIN"
+fi
+# The list is only for the DNS printout below; the certificate itself is wildcard.
 SUBS=""
 if [ -n "$PHISHLET" ]; then
   SUBS=$(grep -o '"phish_sub": *"[^"]*"' "$PHISHLET" | sed 's/.*"\([^"]*\)"$/\1/' | tr -d '\r' | grep -v '^$' | sort -u || true)
 fi
-
-HOSTS="-d $DOMAIN"
-COUNT=0
-if [ -n "$DASH_DOMAIN" ] && [ "$DASH_DOMAIN" != "$DOMAIN" ]; then
-  HOSTS="$HOSTS -d $DASH_DOMAIN"
-fi
-for s in $SUBS; do
-  # Keep the certificate request under certbot's 100-name limit.
-  COUNT=$((COUNT + 1))
-  [ "$COUNT" -gt 90 ] && break
-  HOSTS="$HOSTS -d $s.$DOMAIN"
-done
 step "Phishing domain: $DOMAIN"
-ok "certificate will cover: $DOMAIN plus $(echo "$SUBS" | wc -w) subdomain(s)"
+ok "certificate will cover: $DOMAIN and *.$DOMAIN (wildcard)"
 if [ -n "$DASH_DOMAIN" ] && [ "$DASH_DOMAIN" != "$DOMAIN" ]; then
   ok "dashboard host: $DASH_DOMAIN"
 fi

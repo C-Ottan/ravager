@@ -35,14 +35,11 @@ func (s *Server) expectedCertHosts() []string {
 		if c.Domain == "" {
 			continue
 		}
+		// One apex + wildcard covers every phish_sub: the certificate is a
+		// single SAN block instead of one entry per phish host (~19 for
+		// o365-unified), and a new subdomain needs no re-issue.
 		add(c.Domain)
-		if p := s.mgr.Phishlet(c.Name()); p != nil {
-			for _, h := range p.ProxyHosts {
-				if h.PhishSub != "" {
-					add(h.PhishSub + "." + c.Domain)
-				}
-			}
-		}
+		add("*." + c.Domain)
 	}
 	if d := s.DashboardHost(); d != "" {
 		add(d)
